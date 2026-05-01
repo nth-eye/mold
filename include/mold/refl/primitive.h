@@ -40,8 +40,8 @@ enum class format_t : uint8_t {
 enum class kind_t : uint8_t {
     null,
     boolean,
-    integer,    ///< Signed wire form (CBOR mt=1, MsgPack negative fixint, JSON `-N`).
     uinteger,   ///< Unsigned wire form (CBOR mt=0, MsgPack positive fixint, JSON `N`).
+    integer,    ///< Signed wire form (CBOR mt=1, MsgPack negative fixint, JSON `-N`).
     floating,
     string,
     bytes,      ///< CBOR/MessagePack only (JSON parsers never produce this kind).

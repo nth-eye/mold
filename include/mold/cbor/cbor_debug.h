@@ -125,13 +125,13 @@ MOLD_NOINLINE inline error_t cbor_pretty_impl(const sink_t& w, cbor_ptr_t& ptr, 
     if (!skip_leading_indent) {
         MOLD_TRY(w.write_repeat(' ', depth));
     }
-
     uint8_t header = *ptr;
     uint8_t mt = header & 0xe0;
     uint8_t ai = header & 0x1f;
     ptr++;
     // Decode additional info
     uint64_t val = ai;
+
     if (ai >= +cbor_ai_t::_1 && 
         ai <= +cbor_ai_t::_8) 
     {
@@ -140,13 +140,13 @@ MOLD_NOINLINE inline error_t cbor_pretty_impl(const sink_t& w, cbor_ptr_t& ptr, 
             return error_t::unexpected_eof;
         }
         val = 0;
-        for (size_t i = 0; i < len; ++i)
+        for (size_t i = 0; i < len; ++i) {
             val = (val << 8) | *ptr++;
+        }
     } else if (ai > 27 && ai < 31) {
         MOLD_TRY(w.write_literal("<reserved-ai>"));
         return error_t::reserved_ai;
     }
-
     auto handle_floating = [&] (double val) {
         if (std::isnan(val)) {
             MOLD_TRY(w.write_literal("NaN"));
@@ -197,7 +197,7 @@ MOLD_NOINLINE inline error_t cbor_pretty_impl(const sink_t& w, cbor_ptr_t& ptr, 
             MOLD_TRY(w.write_byte('\''));
             ptr += val;
         }
-        break;
+    break;
 
     case +cbor_mt_t::text:
         if (ai == +cbor_ai_t::_indef) {
@@ -235,7 +235,7 @@ MOLD_NOINLINE inline error_t cbor_pretty_impl(const sink_t& w, cbor_ptr_t& ptr, 
             MOLD_TRY(w.write_byte('"'));
             ptr += val;
         }
-        break;
+    break;
 
     case +cbor_mt_t::arr: {
         MOLD_TRY(w.write_byte('['));
@@ -264,8 +264,8 @@ MOLD_NOINLINE inline error_t cbor_pretty_impl(const sink_t& w, cbor_ptr_t& ptr, 
             MOLD_TRY(w.write_repeat(' ', depth));
         }
         MOLD_TRY(w.write_byte(']'));
-        break;
     }
+    break;
 
     case +cbor_mt_t::map: {
         MOLD_TRY(w.write_byte('{'));
@@ -296,8 +296,8 @@ MOLD_NOINLINE inline error_t cbor_pretty_impl(const sink_t& w, cbor_ptr_t& ptr, 
             MOLD_TRY(w.write_repeat(' ', depth));
         }
         MOLD_TRY(w.write_byte('}'));
-        break;
     }
+    break;
 
     case +cbor_mt_t::tag:
         MOLD_TRY(w.write_fmt_llu(val));
