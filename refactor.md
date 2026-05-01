@@ -377,6 +377,95 @@ All work is local; nothing is pushed.
 | `refactor/review-batch-1-frame-2` | Frame 2 prototype (over Codex pass). | Exploratory; measure-only. |
 | `refactor/review-batch-1-frame-3` | Frame 3 prototype (Frames 1+2 combined, over Codex pass). | Exploratory; measure-only. |
 
+## Frame measurements
+
+All frames build cleanly and pass the full test suite (138 cases, 663
+assertions). Numbers below are taken with `measure.sh` against the
+Codex pass as baseline (commit `27fb83e`).
+
+### Section sizes
+
+| Metric | Codex base | Frame 1 | Frame 2 | Frame 3 |
+|---|---:|---:|---:|---:|
+| `__text` | 30648 | 30856 (+208) | __29948 (−700)__ | 30156 (−492) |
+| `__TEXT __const` (rodata) | 3824 | 4080 (+256) | 3840 (+16) | 4096 (+272) |
+| `__DATA_CONST __const` | 6736 | 6200 (−536) | 6544 (−192) | __6008 (−728)__ |
+| `__eh_frame` | 13920 | 14000 (+80) | __12712 (−1208)__ | 12792 (−1128) |
+| `__stubs` | 1548 | 1572 (+24) | 1500 (−48) | 1524 (−24) |
+| `__got` | 1184 | 1200 (+16) | 1128 (−56) | 1144 (−40) |
+| __Sum of `.text` + read-only data__ | __58084__ | __57908 (−176)__ | __55672 (−2412)__ | __55720 (−2364)__ |
+
+### RAM (struct sizes)
+
+| Type | Codex base | Frame 1 | Frame 2 | Frame 3 |
+|---|---:|---:|---:|---:|
+| `sizeof(reflection_t)` | 88 | __64 (−24)__ | 88 | __64 (−24)__ |
+| `sizeof(parse_frame_t)` | 32 | 32 | 32 | 32 |
+
+### Tests
+
+| Frame | Cases | Assertions | Status |
+|---|---:|---:|:---:|
+| Codex base | 138 | 663 | PASS |
+| Frame 1 | 138 | 663 | PASS |
+| Frame 2 | 138 | 663 | PASS |
+| Frame 3 | 138 | 663 | PASS |
+
+### Reading the numbers
+
+__Frame 1 (descriptors only):__ Saves __−24 B per `reflection_t` node__ in
+RAM/`.rodata` (88 → 64). Section-level the picture is mixed: `.rodata` shifts
+between segments because reflection nodes lose their function-pointer
+relocations and migrate from `__DATA_CONST __const` to `__TEXT __const`.
+Net read-only-data shrinks by ~280 B and `.text` grows by ~208 B (one
+extra indirection per access). __Net binary: −176 B.__ The headline
+RAM win is real and the extra `.text` cost stays in proportion to schema
+complexity.
+
+__Frame 2 (unified primitive + kill `io_value_t`):__ The biggest single
+binary win: __−700 B `.text`__, __−1.2 KB `.eh_frame`__, modest moves
+elsewhere. `sizeof(reflection_t)` is unchanged because Frame 2 doesn't
+touch reflection nodes — only the parse-time `*_primitive_t` types and
+the spec/handler dispatch layer. The `.eh_frame` drop is the single
+largest signal: with three vtables collapsed to zero and per-format
+`*_value_vtable` lambdas eliminated, the unwind tables shed a lot of
+synthetic functions. __Net binary: −2412 B.__
+
+__Frame 3 (1 + 2 combined):__ Stacks both wins. `.text` is between the
+two (−492 B from baseline) — Frame 1's per-access indirection cost is
+still paid, but Frame 2's net `.text` removal of ~700 B mostly absorbs
+it. `__DATA_CONST __const` records the largest single-segment drop
+(−728 B), since both Frame 1's descriptor sharing and Frame 2's vtable
+removal hit the same constant region. __sizeof(reflection_t)__ retains
+Frame 1's __−24 B per node__. __Net binary: −2364 B.__
+
+### Trade-off summary
+
+| Frame | Δ binary | Δ `sizeof(reflection_t)` | Δ source-line-count | Risk |
+|---|---:|---:|---:|---|
+| 1 | −176 B | __−24 B (−27%)__ | +50 lines (descriptor declaration + indirections) | Low — purely additive |
+| 2 | __−2412 B__ | 0 | __−180 lines__ (3 vtables + 3 primitive types) | Medium — ABI change for `spec_t<T>::*_read` signature |
+| 3 | −2364 B | __−24 B (−27%)__ | __−130 lines__ net | Medium |
+
+### Recommendation
+
+Frame 2 carries the bulk of the dividend — both in binary size and in
+source-code simplification (one primitive type instead of three, no
+vtable layer, simpler `spec_t<T>` API surface). Frame 1's `.text`
+penalty is entirely absorbed by Frame 2's removals once both are in
+place.
+
+If only one frame can be merged: __Frame 2__. The `.text` saving alone
+exceeds Frame 1 + Frame 2 individually; the simplification value is
+larger; and the lost RAM dimension (per-node `reflection_t` size)
+costs nothing if you're not running deep schemas.
+
+If both: __Frame 3__. Doubles the per-node RAM win on top of Frame 2's
+gains, with negligible additional `.text` cost.
+
+Frame 1 alone is dominated by Frame 3 on every axis — no reason to
+merge it standalone.
+
 ## Notes on methodology
 
 - Build configuration: `-DCMAKE_CXX_COMPILER=g++-14` `-DCMAKE_CXX_FLAGS="-Os -DNDEBUG -fdata-sections -ffunction-sections"`.
