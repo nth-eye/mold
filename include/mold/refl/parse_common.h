@@ -18,7 +18,7 @@ namespace mold {
 struct parse_frame_t {
 
     parse_frame_t() = default;
-    parse_frame_t(const reflection_t* refl_ptr, void* mptr, size_t flags_off = 0) :
+    parse_frame_t(const reflection_t* refl_ptr, void* mptr, uint16_t flags_off = 0) :
         refl(refl_ptr),
         base(mptr),
         flags_offset(flags_off)
@@ -26,10 +26,10 @@ struct parse_frame_t {
 
     const reflection_t* refl = nullptr;             ///< Reflection info for the C++ type this frame represents.
     void* base = nullptr;                           ///< Base pointer of the struct instance.
-    size_t member_idx = 0;                          ///< Current index being processed.
-    size_t container_size = 0;                      ///< Expected number of elements (CBOR only, ignored by JSON).
-    size_t saved_flags_offset = 0;                  ///< Saved offset for flag buffer management.
-    size_t flags_offset = 0;                        ///< Offset into global flags buffer.
+    uint32_t member_idx = 0;                        ///< Current index being processed.
+    uint32_t container_size = 0;                    ///< Expected number of elements (CBOR/MsgPack only, ignored by JSON).
+    uint16_t saved_flags_offset = 0;                ///< Saved offset for flag buffer management.
+    uint16_t flags_offset = 0;                      ///< Offset into global flags buffer.
     bool post_item = false;                         ///< False = initial state; true = just finished a child item.
     bool is_indefinite = false;                     ///< True if indefinite-length container (CBOR only).
 };
@@ -95,8 +95,8 @@ struct parse_stack_t {
             MOLD_DEBUG_LOG("FAIL: Pushing frame with null reflection_t ptr.");
             return false;
         }
-        size_t local_flags_off = 0;
-        size_t saved_offset = 0;
+        uint16_t local_flags_off = 0;
+        uint16_t saved_offset = 0;
 
         if (FormatPolicy::type_has(FormatPolicy::get_type(*refl), FormatPolicy::object_type)) {
             saved_offset = next_flags_offset;
@@ -109,7 +109,7 @@ struct parse_stack_t {
             if (n > 0) {
                 std::fill(flags.begin() + local_flags_off,
                           flags.begin() + local_flags_off + n, false);
-                next_flags_offset += n;
+                next_flags_offset += uint16_t(n);
             }
         }
         frames[top] = parse_frame_t(refl, base, local_flags_off);
@@ -316,7 +316,7 @@ struct parse_stack_t {
     std::span<parse_frame_t> frames;    ///< Pre-allocated stack frame buffer.
     std::span<bool> flags;              ///< Pre-allocated found-flags buffer for required field tracking.
     size_t top = 0;                     ///< Current stack depth (index of next free slot).
-    size_t next_flags_offset = 0;       ///< Next available offset into the flags buffer.
+    uint16_t next_flags_offset = 0;     ///< Next available offset into the flags buffer.
 };
 
 }

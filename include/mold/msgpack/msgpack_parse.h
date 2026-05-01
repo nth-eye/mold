@@ -60,7 +60,7 @@ constexpr size_t msgpack_count_nodes()
  * @param size Output: number of elements (or key-value pairs)
  * @return `error_t::ok` on success
  */
-constexpr error_t msgpack_decode_container_size(uint8_t b, msgpack_ptr_t& ptr, msgpack_ptr_t end, size_t& size)
+constexpr error_t msgpack_decode_container_size(uint8_t b, msgpack_ptr_t& ptr, msgpack_ptr_t end, uint32_t& size)
 {
     // fixmap: 0x80-0x8f
     if ((b & 0xf0) == 0x80) {

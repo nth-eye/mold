@@ -107,9 +107,12 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
             if (err != error_t::ok) {
                 return err;
             }
+            if (val > std::numeric_limits<uint32_t>::max()) {
+                return error_t::array_size_mismatch;
+            }
             ptr = next;
             f.is_indefinite = false;
-            f.container_size = size_t(val);
+            f.container_size = uint32_t(val);
         }
         return error_t::ok;
     };
