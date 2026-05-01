@@ -17,6 +17,7 @@
 #include "mold/util/error.h"
 #include "mold/util/enum.h"
 #include "mold/util/common.h"
+#include "mold/refl/primitive.h"
 
 namespace mold {
 
@@ -138,60 +139,44 @@ constexpr T cbor_getbe(cbor_ptr_t p)
 }
 
 /**
- * @brief Generic decoded CBOR primitive value.
- * 
- * Number (integer or floating), boolean, string, bytes, and null.
+ * @brief CBOR primitive carrier — alias for the unified `primitive_t`.
  */
-struct cbor_primitive_t {
-    constexpr cbor_primitive_t() : type_{cbor_type_t::null} {}
-    constexpr cbor_primitive_t(is_boolean auto val) : boolean_{val}, type_{cbor_type_t::boolean} {}
-    constexpr cbor_primitive_t(int64_t val) : integer_{val}, type_{cbor_type_t::integer}, unsigned_integer_{false} {}
-    constexpr cbor_primitive_t(uint64_t val) : uinteger_{val}, type_{cbor_type_t::integer}, unsigned_integer_{true} {}
-    constexpr cbor_primitive_t(is_floating auto val) : floating_{val}, type_{cbor_type_t::floating} {}
-    constexpr cbor_primitive_t(std::string_view val) : string_{val}, type_{cbor_type_t::string} {}
-    constexpr cbor_primitive_t(std::span<const uint8_t> val) : bytes_{val}, type_{cbor_type_t::bytes} {}
-#define MOLD_CBOR_GET(t, v, d) MOLD_ASSERT(is(t)); return v;
-    constexpr bool is(cbor_type_t t) const  { return type_ == t; }
-    constexpr bool null() const             { return type_ == cbor_type_t::null; }
-    constexpr auto type() const             { return type_; }
-    constexpr auto boolean() const          { MOLD_CBOR_GET(cbor_type_t::boolean, boolean_, false); }
-    constexpr auto integer() const          { MOLD_ASSERT(is(cbor_type_t::integer)); return unsigned_integer_ ? int64_t(uinteger_) : integer_; }
-    constexpr auto uinteger() const         { MOLD_ASSERT(is(cbor_type_t::integer)); return unsigned_integer_ ? uinteger_ : uint64_t(integer_); }
-    constexpr auto negative_integer() const { return is(cbor_type_t::integer) && !unsigned_integer_ && integer_ < 0; }
-    constexpr auto unsigned_integer() const { return is(cbor_type_t::integer) && unsigned_integer_; }
-    constexpr auto floating() const         { MOLD_CBOR_GET(cbor_type_t::floating, floating_, NAN); }
-    constexpr auto string() const           { MOLD_CBOR_GET(cbor_type_t::string, string_, std::string_view{}); }
-    constexpr auto bytes() const            { MOLD_CBOR_GET(cbor_type_t::bytes, bytes_, std::span<const uint8_t>{}); }
-    constexpr auto number() const           { return is(cbor_type_t::integer) ? (unsigned_integer_ ? double(uinteger_) : double(integer_)) : floating(); }
-#undef MOLD_CBOR_GET
-private:
-    union {
-        bool boolean_;
-        int64_t integer_;
-        uint64_t uinteger_;
-        double floating_;
-        std::string_view string_;
-        std::span<const uint8_t> bytes_;
-    };
-    cbor_type_t type_;
-    bool unsigned_integer_ = false;
-};
+using cbor_primitive_t = primitive_t;
+
+/**
+ * @brief Map a parsed `kind_t` to the CBOR schema-side type bitmask bit.
+ *
+ * Both `integer` and `uinteger` runtime kinds map to `cbor_type_t::integer`.
+ */
+constexpr cbor_type_t kind_to_cbor_type(kind_t k)
+{
+    switch (k) {
+    case kind_t::null:     return cbor_type_t::null;
+    case kind_t::boolean:  return cbor_type_t::boolean;
+    case kind_t::integer:
+    case kind_t::uinteger: return cbor_type_t::integer;
+    case kind_t::floating: return cbor_type_t::floating;
+    case kind_t::string:   return cbor_type_t::string;
+    case kind_t::bytes:    return cbor_type_t::bytes;
+    }
+    return cbor_type_t{};
+}
 
 /**
  * @brief Result of CBOR primitive parsing.
- * 
- * Contains error code and pointer to next byte after last processed byte.
  */
-struct cbor_result_t : cbor_primitive_t {
-    constexpr cbor_result_t() = default;
+struct cbor_result_t : primitive_t {
+    constexpr cbor_result_t() : primitive_t(format_t::cbor) {}
     constexpr cbor_result_t(cbor_ptr_t ptr, error_t err) :
-        cbor_primitive_t(), err_(err), ptr_(ptr) 
+        primitive_t(format_t::cbor), err_(err), ptr_(ptr)
     {}
-    constexpr cbor_result_t(cbor_ptr_t ptr, error_t err, auto&&... args) : 
-        cbor_primitive_t(std::forward<decltype(args)>(args)...), err_(err), ptr_(ptr) 
+    template<class... Args>
+    constexpr cbor_result_t(cbor_ptr_t ptr, error_t err, Args&&... args) :
+        primitive_t(format_t::cbor, std::forward<Args>(args)...), err_(err), ptr_(ptr)
     {}
     constexpr auto err() const { return err_; }
     constexpr auto end() const { return ptr_; }
+    constexpr auto type() const { return kind_to_cbor_type(kind()); }
 private:
     error_t err_ = error_t::ok;
     cbor_ptr_t ptr_ = nullptr;

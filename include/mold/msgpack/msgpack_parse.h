@@ -250,9 +250,8 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
                 }
                 ptr = result.end();
                 if (f.base && refl->msgpack_handler) {
-                    io_value_t val{&detail::msgpack_value_vtable, &result};
                     auto err_ptr = refl->msgpack_handler(io_type_t::prepare_value, {
-                        .mptr = f.base, .io_val = &val
+                        .mptr = f.base, .io_val = &result
                     });
                     if (err_ptr) {
                         return error_t(reinterpret_cast<uintptr_t>(err_ptr));
@@ -274,7 +273,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
             if (key.err() != error_t::ok) {
                 return key.err();
             }
-            if (!key.is(msgpack_type_t::string)) {
+            if (key.kind() != kind_t::string) {
                 return error_t::key_not_string;
             }
             std::string_view key_str = key.string();
