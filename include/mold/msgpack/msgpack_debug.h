@@ -29,14 +29,14 @@ inline void msgpack_print_schema(const reflection_t& refl, int indent, int depth
         printed_any = true;
     };
     // Primitives
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::null))       { print_sep(); MOLD_PRINT("null"); }
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::boolean))    { print_sep(); MOLD_PRINT("bool"); }
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::integer))    { print_sep(); MOLD_PRINT("int"); }
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::floating))   { print_sep(); MOLD_PRINT("float"); }
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::string))     { print_sep(); MOLD_PRINT("string"); }
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::bytes))      { print_sep(); MOLD_PRINT("bytes"); }
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::null))       { print_sep(); MOLD_PRINT("null"); }
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::boolean))    { print_sep(); MOLD_PRINT("bool"); }
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::integer))    { print_sep(); MOLD_PRINT("int"); }
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::floating))   { print_sep(); MOLD_PRINT("float"); }
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::string))     { print_sep(); MOLD_PRINT("string"); }
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::bytes))      { print_sep(); MOLD_PRINT("bytes"); }
     // Object (map)
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::object)) {
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::object)) {
         print_sep();
         MOLD_PRINT("{");
         if (indent) {
@@ -61,13 +61,13 @@ inline void msgpack_print_schema(const reflection_t& refl, int indent, int depth
         MOLD_PRINT("}");
     }
     // Array
-    if (msgpack_type_has(refl.msgpack_type, msgpack_type_t::array)) {
+    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::array)) {
         print_sep();
         MOLD_PRINT("[");
         if (indent) {
             MOLD_PRINT("\n");
         }
-        if (refl.msgpack_handler) { // Homogeneous array
+        if (refl.desc->msgpack_handler) { // Homogeneous array
             print_indent(indent, depth + 1);
             if (!refl.members.empty()) {
                 msgpack_print_schema(refl.members[0], indent, depth + 1);

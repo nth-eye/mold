@@ -22,8 +22,8 @@ struct cbor_policy_t {
     static constexpr type_t array_type  = cbor_type_t::array;
     static constexpr type_t null_type   = cbor_type_t::null;
     static bool type_has(type_t mask, type_t bit) { return cbor_type_has(mask, bit); }
-    static type_t get_type(const reflection_t& r) { return r.cbor_type; }
-    static io_handler_t get_handler(const reflection_t& r) { return r.cbor_handler; }
+    static type_t get_type(const reflection_t& r) { return r.desc ? r.desc->cbor_type : type_t{}; }
+    static io_handler_t get_handler(const reflection_t& r) { return r.desc ? r.desc->cbor_handler : nullptr; }
 };
 
 /**
@@ -119,7 +119,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
     if (ptr >= end) {
         return error_t::invalid_argument;
     }
-    if (!root || !cbor_type_has(root->cbor_type, cbor_type_t::object)) {
+    if (!root || !root->desc || !cbor_type_has(root->desc->cbor_type, cbor_type_t::object)) {
         return error_t::internal_logic_error;
     }
     if (!stack.push(root, base_ptr)) {
@@ -128,7 +128,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
     while (stack.top > 0) {
         parse_frame_t& f = stack.current();
         const auto* refl = f.refl;
-        const bool is_obj = cbor_type_has(refl->cbor_type, cbor_type_t::object);
+        const bool is_obj = cbor_type_has(refl->desc->cbor_type, cbor_type_t::object);
 
         if (f.post_item) {
             // --- Check completion or advance ---
@@ -164,7 +164,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
             uint8_t ai = header & 0x1f;
 
             if (mt == +cbor_mt_t::map) {
-                if (!cbor_type_has(refl->cbor_type, cbor_type_t::object)) {
+                if (!cbor_type_has(refl->desc->cbor_type, cbor_type_t::object)) {
                     return error_t::type_mismatch_structure;
                 }
                 ptr++;
@@ -183,7 +183,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
                     continue;
                 }
             } else if (mt == +cbor_mt_t::arr) {
-                if (!cbor_type_has(refl->cbor_type, cbor_type_t::array)) {
+                if (!cbor_type_has(refl->desc->cbor_type, cbor_type_t::array)) {
                     return error_t::type_mismatch_structure;
                 }
                 ptr++;
@@ -208,17 +208,17 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
                     return result.err();
                 }
                 cbor_type_t actual = result.type();
-                bool match = cbor_type_has(refl->cbor_type, actual);
-                if (!match && actual == cbor_type_t::integer && cbor_type_has(refl->cbor_type, cbor_type_t::floating)) {
+                bool match = cbor_type_has(refl->desc->cbor_type, actual);
+                if (!match && actual == cbor_type_t::integer && cbor_type_has(refl->desc->cbor_type, cbor_type_t::floating)) {
                     match = true;
                 }
                 if (!match) {
                     return error_t::type_mismatch_primitive;
                 }
                 ptr = result.end();
-                if (f.base && refl->cbor_handler) {
+                if (f.base && refl->desc->cbor_handler) {
                     io_value_t val{&detail::cbor_value_vtable, &result};
-                    auto err_ptr = refl->cbor_handler(io_type_t::prepare_value, {
+                    auto err_ptr = refl->desc->cbor_handler(io_type_t::prepare_value, {
                         .mptr = f.base, .io_val = &val
                     });
                     if (err_ptr) {

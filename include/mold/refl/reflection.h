@@ -234,46 +234,22 @@ struct reflection_t;
 using reflection_span_t = std::span<const reflection_t>;
 
 /**
- * @brief Detailed reflection information for a single aggregate member.
+ * @brief Per-type metadata, shared across every node that references the type.
  *
- * Stores the compile-time schema for one node in the type tree: its child
- * members (if composite), name, layout offsets, and per-format handler +
- * type-mask pairs used by the iterative parser and writer.
+ * One instance per unique C++ type, in static storage (`type_descriptor_v<T>`).
+ * `reflection_t` stores a single pointer to this struct rather than embedding
+ * the handlers and type masks inline; it lets every `int` field across a
+ * schema share the same descriptor.
  */
-struct reflection_t {
-
-    /**
-     * @brief Dynamic element count value.
-     *
-     * Used to indicate that the element count is not known at compile time.
-     */
-    static constexpr uint32_t dynamic_count = std::numeric_limits<uint32_t>::max();
-
-    reflection_span_t members = {};     ///< Direct child reflections, or single element type for arrays.
-#if (MOLD_REFLECTION_TYPE_NAME_ENABLED)
-    std::string_view type = {};         ///< Member type name (debug/diagnostic only).
-#endif
-#if (MOLD_REFLECTION_NAME_NEEDED)
-    std::string_view name = {};         ///< Member name for aggregates; element type name for arrays.
-#endif
-#if (MOLD_REFLECTION_CBOR_ENABLED)
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
-    std::span<const uint8_t> cbor_key;  ///< Pre-encoded CBOR key bytes (empty = use string name).
-#endif
-#endif
-#if (MOLD_REFLECTION_SIZE_ENABLED)
-    uint32_t size = 0;                  ///< Size of the member in bytes.
-#endif
-    uint32_t offset = 0;                ///< Byte offset of the member in the parent object.
-    uint32_t element_count = 0;         ///< Array element count: 0 for non-arrays, UINT32_MAX for dynamic.
+struct type_descriptor_t {
 #if (MOLD_REFLECTION_JSON_ENABLED)
-    io_handler_t json_handler;          ///< JSON unified callback handler for decode/encode events.
+    io_handler_t json_handler;          ///< JSON unified callback handler.
 #endif
 #if (MOLD_REFLECTION_CBOR_ENABLED)
-    io_handler_t cbor_handler;          ///< CBOR unified callback handler for decode/encode events.
+    io_handler_t cbor_handler;          ///< CBOR unified callback handler.
 #endif
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
-    io_handler_t msgpack_handler;       ///< MessagePack unified callback handler for decode/encode events.
+    io_handler_t msgpack_handler;       ///< MessagePack unified callback handler.
 #endif
 #if (MOLD_REFLECTION_JSON_ENABLED)
     json_type_t json_type;              ///< Bitmask of allowed JSON types.
@@ -285,6 +261,42 @@ struct reflection_t {
     msgpack_type_t msgpack_type;        ///< Bitmask of allowed MessagePack types.
 #endif
     bool skip_null = false;             ///< True = skip field when absent (std::optional); false = write null.
+};
+
+/**
+ * @brief Detailed reflection information for a single aggregate member.
+ *
+ * Stores per-position information (members, name, layout offsets) plus a
+ * pointer to the per-type `type_descriptor_t` shared across every node that
+ * references the same C++ type.
+ */
+struct reflection_t {
+
+    /**
+     * @brief Dynamic element count value.
+     *
+     * Used to indicate that the element count is not known at compile time.
+     */
+    static constexpr uint32_t dynamic_count = std::numeric_limits<uint32_t>::max();
+
+    reflection_span_t members = {};         ///< Direct child reflections, or single element type for arrays.
+#if (MOLD_REFLECTION_TYPE_NAME_ENABLED)
+    std::string_view type = {};             ///< Member type name (debug/diagnostic only).
+#endif
+#if (MOLD_REFLECTION_NAME_NEEDED)
+    std::string_view name = {};             ///< Member name for aggregates; element type name for arrays.
+#endif
+#if (MOLD_REFLECTION_CBOR_ENABLED)
+#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
+    std::span<const uint8_t> cbor_key;      ///< Pre-encoded CBOR key bytes (empty = use string name).
+#endif
+#endif
+#if (MOLD_REFLECTION_SIZE_ENABLED)
+    uint32_t size = 0;                      ///< Size of the member in bytes.
+#endif
+    uint32_t offset = 0;                    ///< Byte offset of the member in the parent object.
+    uint32_t element_count = 0;             ///< Array element count: 0 for non-arrays, UINT32_MAX for dynamic.
+    const type_descriptor_t* desc = nullptr; ///< Per-type metadata (shared across nodes of same C++ type).
 };
 
 /**
@@ -315,12 +327,12 @@ constexpr size_t reflection_depth(reflection_span_t children)
  * @param handler_ptr Pointer-to-member for the format-specific handler
  * @return True if the field should be omitted from output
  */
-inline bool should_skip(const reflection_t& m, const void* base, io_handler_t reflection_t::*handler_ptr)
+inline bool should_skip(const reflection_t& m, const void* base, io_handler_t type_descriptor_t::*handler_ptr)
 {
-    if (!m.skip_null) {
+    if (!m.desc || !m.desc->skip_null) {
         return false;
     }
-    io_handler_t mh = m.*handler_ptr;
+    io_handler_t mh = (*m.desc).*handler_ptr;
     return !mh || !mh(io_type_t::visit_nullable, {.cptr = static_cast<const char*>(base) + m.offset, .slot_idx = 0});
 }
 
@@ -332,7 +344,7 @@ inline bool should_skip(const reflection_t& m, const void* base, io_handler_t re
  * @param handler_ptr Pointer-to-member for the format-specific handler
  * @return Number of non-skipped members
  */
-inline size_t count_non_skipped(const reflection_t* refl, const void* base, io_handler_t reflection_t::*handler_ptr)
+inline size_t count_non_skipped(const reflection_t* refl, const void* base, io_handler_t type_descriptor_t::*handler_ptr)
 {
     size_t count = 0;
     for (size_t i = 0; i < refl->members.size(); ++i) {
@@ -357,6 +369,30 @@ template<class T> struct type_info_t;
  * @param offset   Byte offset within the parent aggregate (0 for root)
  * @return Fully populated `reflection_t`
  */
+/**
+ * @brief Per-type descriptor for `Field`. One static instance per unique type.
+ *
+ * @tparam Field Field type (may be wrapped in `std::optional` / `nullable_t` / `field_t`)
+ */
+template<class Field>
+inline constexpr type_descriptor_t type_descriptor_v = [] {
+    type_descriptor_t d = {};
+    d.skip_null = has_spec_nullable<Field> && !spec_write_null_v<Field>;
+#if (MOLD_REFLECTION_JSON_ENABLED)
+    d.json_handler = json_spec_t<Field>::handler;
+    d.json_type = json_spec_t<Field>::expected;
+#endif
+#if (MOLD_REFLECTION_CBOR_ENABLED)
+    d.cbor_handler = cbor_spec_t<Field>::handler;
+    d.cbor_type = cbor_spec_t<Field>::expected;
+#endif
+#if (MOLD_REFLECTION_MSGPACK_ENABLED)
+    d.msgpack_handler = msgpack_spec_t<Field>::handler;
+    d.msgpack_type = msgpack_spec_t<Field>::expected;
+#endif
+    return d;
+}();
+
 template<class Field>
 constexpr reflection_t make_reflection(reflection_span_t members, std::string_view name = {}, uint32_t offset = 0)
 {
@@ -373,11 +409,8 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
 #endif
     info.offset = offset;
     info.element_count = container_traits_t<decay_optional_t<decay_field_t<Field>>>::element_count;
-    info.skip_null = has_spec_nullable<Field> && !spec_write_null_v<Field>;
+    info.desc = &type_descriptor_v<Field>;
 #if (MOLD_REFLECTION_JSON_ENABLED)
-    info.json_handler = json_spec_t<Field>::handler;
-    info.json_type = json_spec_t<Field>::expected;
-
     if constexpr (is_homogenous_container<Field>) {
         static_assert(
             json_spec_t<Field>::expected == json_type_t::array ||
@@ -390,8 +423,6 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
     }
 #endif
 #if (MOLD_REFLECTION_CBOR_ENABLED)
-    info.cbor_handler = cbor_spec_t<Field>::handler;
-    info.cbor_type = cbor_spec_t<Field>::expected;
 #if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
     info.cbor_key = extract_cbor_key<Field>();
 #endif
@@ -408,9 +439,6 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
     }
 #endif
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
-    info.msgpack_handler = msgpack_spec_t<Field>::handler;
-    info.msgpack_type = msgpack_spec_t<Field>::expected;
-
     if constexpr (is_homogenous_container<Field>) {
         static_assert(
             msgpack_spec_t<Field>::expected == msgpack_type_t::array ||

@@ -33,10 +33,10 @@ MOLD_NOINLINE inline error_t json_write_impl(const json_sink_t& w, const reflect
         }
         return error_t::ok;
     };
-    io_handler_t handler = refl->json_handler;
+    io_handler_t handler = refl->desc->json_handler;
 
     // Optional unwrap when null is permitted
-    if (json_type_has(refl->json_type, json_type_t::null)) {
+    if (json_type_has(refl->desc->json_type, json_type_t::null)) {
         if (!handler ||
             !handler(io_type_t::visit_nullable, {.cptr = base, .slot_idx = 0}))
         {
@@ -45,7 +45,7 @@ MOLD_NOINLINE inline error_t json_write_impl(const json_sink_t& w, const reflect
         }
     }
     // Object aggregates
-    if (json_type_has(refl->json_type, json_type_t::object)) {
+    if (json_type_has(refl->desc->json_type, json_type_t::object)) {
 
         MOLD_TRY(w.write_byte('{'));
 
@@ -54,7 +54,7 @@ MOLD_NOINLINE inline error_t json_write_impl(const json_sink_t& w, const reflect
             bool first = true;
             for (size_t i = 0; i < refl->members.size(); ++i) {
                 const reflection_t& m = refl->members[i];
-                if (should_skip(m, base, &reflection_t::json_handler))
+                if (should_skip(m, base, &type_descriptor_t::json_handler))
                     continue;
                 if (!first) {
                     MOLD_TRY(w.write_byte(','));
@@ -73,7 +73,7 @@ MOLD_NOINLINE inline error_t json_write_impl(const json_sink_t& w, const reflect
         return error_t::ok;
     }
     // Array
-    if (json_type_has(refl->json_type, json_type_t::array)) {
+    if (json_type_has(refl->desc->json_type, json_type_t::array)) {
 
         MOLD_TRY(w.write_byte('['));
         size_t cnt = 0;

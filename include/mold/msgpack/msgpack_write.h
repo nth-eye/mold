@@ -28,10 +28,10 @@ MOLD_NOINLINE inline error_t msgpack_write_impl(const msgpack_sink_t& w, const r
     if (!refl) {
         return error_t::internal_logic_error;
     }
-    io_handler_t handler = refl->msgpack_handler;
+    io_handler_t handler = refl->desc->msgpack_handler;
 
     // Optional unwrap when null is permitted
-    if (msgpack_type_has(refl->msgpack_type, msgpack_type_t::null)) {
+    if (msgpack_type_has(refl->desc->msgpack_type, msgpack_type_t::null)) {
         if (!handler ||
             !handler(io_type_t::visit_nullable, {.cptr = base, .slot_idx = 0}))
         {
@@ -40,14 +40,14 @@ MOLD_NOINLINE inline error_t msgpack_write_impl(const msgpack_sink_t& w, const r
         }
     }
     // Object aggregates (maps)
-    if (msgpack_type_has(refl->msgpack_type, msgpack_type_t::object)) {
-        size_t member_count = count_non_skipped(refl, base, &reflection_t::msgpack_handler);
+    if (msgpack_type_has(refl->desc->msgpack_type, msgpack_type_t::object)) {
+        size_t member_count = count_non_skipped(refl, base, &type_descriptor_t::msgpack_handler);
         MOLD_TRY(w.write_map(member_count));
         MOLD_TRY(msgpack_write_fields_impl(w, refl, base));
         return error_t::ok;
     }
     // Array
-    if (msgpack_type_has(refl->msgpack_type, msgpack_type_t::array)) {
+    if (msgpack_type_has(refl->desc->msgpack_type, msgpack_type_t::array)) {
 
         if (handler) { // Homogeneous array
             if (refl->members.empty()) {
@@ -117,7 +117,7 @@ MOLD_NOINLINE inline error_t msgpack_write_fields_impl(const msgpack_sink_t& w, 
 {
     for (size_t i = 0; i < refl->members.size(); ++i) {
         const reflection_t& m = refl->members[i];
-        if (should_skip(m, base, &reflection_t::msgpack_handler))
+        if (should_skip(m, base, &type_descriptor_t::msgpack_handler))
             continue;
         MOLD_TRY(w.write_text(m.name));
         MOLD_TRY(msgpack_write_impl(w, &m, static_cast<const char*>(base) + m.offset));

@@ -28,10 +28,10 @@ MOLD_NOINLINE inline error_t cbor_write_impl(const cbor_sink_t& w, const reflect
     if (!refl) {
         return error_t::internal_logic_error;
     }
-    io_handler_t handler = refl->cbor_handler;
+    io_handler_t handler = refl->desc->cbor_handler;
 
     // Optional unwrap when null is permitted
-    if (cbor_type_has(refl->cbor_type, cbor_type_t::null)) {
+    if (cbor_type_has(refl->desc->cbor_type, cbor_type_t::null)) {
         if (!handler ||
             !handler(io_type_t::visit_nullable, {.cptr = base, .slot_idx = 0}))
         {
@@ -40,14 +40,14 @@ MOLD_NOINLINE inline error_t cbor_write_impl(const cbor_sink_t& w, const reflect
         }
     }
     // Object aggregates (maps)
-    if (cbor_type_has(refl->cbor_type, cbor_type_t::object)) {
-        size_t member_count = count_non_skipped(refl, base, &reflection_t::cbor_handler);
+    if (cbor_type_has(refl->desc->cbor_type, cbor_type_t::object)) {
+        size_t member_count = count_non_skipped(refl, base, &type_descriptor_t::cbor_handler);
         MOLD_TRY(w.write_map(member_count));
         MOLD_TRY(cbor_write_fields_impl(w, refl, base));
         return error_t::ok;
     }
     // Array
-    if (cbor_type_has(refl->cbor_type, cbor_type_t::array)) {
+    if (cbor_type_has(refl->desc->cbor_type, cbor_type_t::array)) {
 
         if (handler) { // Homogeneous array
             if (refl->members.empty()) {
@@ -117,7 +117,7 @@ MOLD_NOINLINE inline error_t cbor_write_fields_impl(const cbor_sink_t& w, const 
 {
     for (size_t i = 0; i < refl->members.size(); ++i) {
         const reflection_t& m = refl->members[i];
-        if (should_skip(m, base, &reflection_t::cbor_handler))
+        if (should_skip(m, base, &type_descriptor_t::cbor_handler))
             continue;
 #if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
         if (!m.cbor_key.empty()) {

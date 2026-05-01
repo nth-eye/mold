@@ -22,8 +22,8 @@ struct msgpack_policy_t {
     static constexpr type_t array_type  = msgpack_type_t::array;
     static constexpr type_t null_type   = msgpack_type_t::null;
     static bool type_has(type_t mask, type_t bit) { return msgpack_type_has(mask, bit); }
-    static type_t get_type(const reflection_t& r) { return r.msgpack_type; }
-    static io_handler_t get_handler(const reflection_t& r) { return r.msgpack_handler; }
+    static type_t get_type(const reflection_t& r) { return r.desc ? r.desc->msgpack_type : type_t{}; }
+    static io_handler_t get_handler(const reflection_t& r) { return r.desc ? r.desc->msgpack_handler : nullptr; }
 };
 
 /**
@@ -154,7 +154,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
     if (ptr >= end) {
         return error_t::invalid_argument;
     }
-    if (!root || !msgpack_type_has(root->msgpack_type, msgpack_type_t::object)) {
+    if (!root || !root->desc || !msgpack_type_has(root->desc->msgpack_type, msgpack_type_t::object)) {
         return error_t::internal_logic_error;
     }
     if (!stack.push(root, base_ptr)) {
@@ -163,7 +163,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
     while (stack.top > 0) {
         parse_frame_t& f = stack.current();
         const auto* refl = f.refl;
-        const bool is_obj = msgpack_type_has(refl->msgpack_type, msgpack_type_t::object);
+        const bool is_obj = msgpack_type_has(refl->desc->msgpack_type, msgpack_type_t::object);
 
         if (f.post_item) {
             // --- Check completion or advance ---
@@ -197,7 +197,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
             uint8_t header = *ptr;
 
             if (msgpack_is_map(header)) {
-                if (!msgpack_type_has(refl->msgpack_type, msgpack_type_t::object)) {
+                if (!msgpack_type_has(refl->desc->msgpack_type, msgpack_type_t::object)) {
                     return error_t::type_mismatch_structure;
                 }
                 ptr++;
@@ -216,7 +216,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
                     continue;
                 }
             } else if (msgpack_is_array(header)) {
-                if (!msgpack_type_has(refl->msgpack_type, msgpack_type_t::array)) {
+                if (!msgpack_type_has(refl->desc->msgpack_type, msgpack_type_t::array)) {
                     return error_t::type_mismatch_structure;
                 }
                 ptr++;
@@ -241,17 +241,17 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
                     return result.err();
                 }
                 msgpack_type_t actual = result.type();
-                bool match = msgpack_type_has(refl->msgpack_type, actual);
-                if (!match && actual == msgpack_type_t::integer && msgpack_type_has(refl->msgpack_type, msgpack_type_t::floating)) {
+                bool match = msgpack_type_has(refl->desc->msgpack_type, actual);
+                if (!match && actual == msgpack_type_t::integer && msgpack_type_has(refl->desc->msgpack_type, msgpack_type_t::floating)) {
                     match = true;
                 }
                 if (!match) {
                     return error_t::type_mismatch_primitive;
                 }
                 ptr = result.end();
-                if (f.base && refl->msgpack_handler) {
+                if (f.base && refl->desc->msgpack_handler) {
                     io_value_t val{&detail::msgpack_value_vtable, &result};
-                    auto err_ptr = refl->msgpack_handler(io_type_t::prepare_value, {
+                    auto err_ptr = refl->desc->msgpack_handler(io_type_t::prepare_value, {
                         .mptr = f.base, .io_val = &val
                     });
                     if (err_ptr) {
