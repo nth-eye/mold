@@ -6,119 +6,50 @@
  * @brief Reflection-driven CBOR serialization.
  */
 
-#include "mold/refl/reflection.h"
+#include "mold/refl/write_common.h"
 #include "mold/types/vector.h"
 
 namespace mold {
 
 #if (MOLD_REFLECTION_CBOR_ENABLED)
 
-MOLD_NOINLINE inline error_t cbor_write_fields_impl(const cbor_sink_t& w, const reflection_t* refl, const void* base);
-
 /**
- * @brief Internal implementation of CBOR encoding using reflection.
+ * @brief CBOR write policy for the shared binary write template.
  *
- * @param w CBOR sink for output
- * @param refl Reflection info for current value
- * @param base Pointer to the value
- * @return Error code
  */
-MOLD_NOINLINE inline error_t cbor_write_impl(const cbor_sink_t& w, const reflection_t* refl, const void* base)
-{
-    if (!refl) {
-        return error_t::internal_logic_error;
-    }
-    io_handler_t handler = refl->cbor_handler;
-
-    // Optional unwrap when null is permitted
-    if (cbor_type_has(refl->cbor_type, cbor_type_t::null)) {
-        if (!handler ||
-            !handler(io_type_t::visit_nullable, {.cptr = base, .slot_idx = 0}))
-        {
-            MOLD_TRY(w.write_null());
-            return error_t::ok;
-        }
-    }
-    // Object aggregates (maps)
-    if (cbor_type_has(refl->cbor_type, cbor_type_t::object)) {
-        size_t member_count = count_non_skipped(refl, base, &reflection_t::cbor_handler);
-        MOLD_TRY(w.write_map(member_count));
-        MOLD_TRY(cbor_write_fields_impl(w, refl, base));
-        return error_t::ok;
-    }
-    // Array
-    if (cbor_type_has(refl->cbor_type, cbor_type_t::array)) {
-
-        if (handler) { // Homogeneous array
-            if (refl->members.empty()) {
-                MOLD_DEBUG_LOG("FAIL: Homogeneous array missing element reflection during encode.");
-                return error_t::internal_logic_error;
-            }
-            size_t cnt = count_homogeneous_elements(handler, base);
-            MOLD_TRY(w.write_array(cnt));
-            // Write elements
-            io_data_t ed {.cptr = base, .previous_element = nullptr};
-            for (size_t i = 0; i < cnt; ++i) {
-                ed.previous_element = handler(io_type_t::emit_or_next, ed);
-                if (!ed.previous_element) {
-                    break;
-                }
-                MOLD_TRY(cbor_write_impl(w, &refl->members[0], ed.previous_element));
-            }
-            if (refl->element_count != reflection_t::dynamic_count &&
-                refl->element_count != cnt)
-            {
-                MOLD_DEBUG_LOG("FAIL: Encoded homogeneous array '%s' count mismatch. Expected %u, wrote %zu.",
-                    refl->name.data(),
-                    refl->element_count, cnt);
-                return error_t::array_size_mismatch;
-            }
-        } else { // Heterogeneous tuple
-            MOLD_TRY(w.write_array(refl->members.size()));
-            
-            for (size_t cnt = 0; cnt < refl->members.size(); ++cnt) {
-                const reflection_t& m = refl->members[cnt];
-                MOLD_TRY(cbor_write_impl(w, &m, static_cast<const char*>(base) + m.offset));
-            }
-        }
-        return error_t::ok;
-    }
-    MOLD_ASSERT(handler);
-    // Primitives (numbers, strings, booleans, bytes)
-    io_sink_t sink{&detail::cbor_sink_vtable, &w};
-    handler(io_type_t::emit_or_next, {.cptr = base, .io_sink = &sink});
-    return error_t::ok;
-}
-
-/**
- * @brief Write only the key-value pairs of an object (no map header).
- *
- * Useful with indefinite-length maps for incremental encoding.
- *
- * @param w CBOR sink for output
- * @param refl Reflection info (must be an object type)
- * @param base Pointer to the struct
- * @return Error code
- */
-MOLD_NOINLINE inline error_t cbor_write_fields_impl(const cbor_sink_t& w, const reflection_t* refl, const void* base)
-{
-    for (size_t i = 0; i < refl->members.size(); ++i) {
-        const reflection_t& m = refl->members[i];
-        if (should_skip(m, base, &reflection_t::cbor_handler))
-            continue;
+struct cbor_write_policy_t {
+    using sink_t = cbor_sink_t;
+    using type_t = cbor_type_t;
+    static constexpr io_handler_t reflection_t::* handler_member = &reflection_t::cbor_handler;
+    static constexpr type_t reflection_t::* type_member = &reflection_t::cbor_type;
+    static bool type_has(type_t mask, type_t bit) { return cbor_type_has(mask, bit); }
+    static const io_sink_t::vtable_t* sink_vtable() { return &detail::cbor_sink_vtable; }
+    static error_t write_null(const sink_t& w) { return w.write_null(); }
+    static error_t write_map(const sink_t& w, size_t n) { return w.write_map(n); }
+    static error_t write_array(const sink_t& w, size_t n) { return w.write_array(n); }
+    static error_t emit_key(const sink_t& w, const reflection_t& m)
+    {
 #if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
         if (!m.cbor_key.empty()) {
-            MOLD_TRY(w.write_bytes(m.cbor_key));
-        } else
-#endif
-        {
-#if (MOLD_REFLECTION_NAME_NEEDED)
-            MOLD_TRY(w.write_text(m.name));
-#endif
+            return w.write_bytes(m.cbor_key);
         }
-        MOLD_TRY(cbor_write_impl(w, &m, static_cast<const char*>(base) + m.offset));
+#endif
+#if (MOLD_REFLECTION_NAME_NEEDED)
+        return w.write_text(m.name);
+#else
+        return error_t::ok;
+#endif
     }
-    return error_t::ok;
+};
+
+inline error_t cbor_write_impl(const cbor_sink_t& w, const reflection_t* refl, const void* base)
+{
+    return binary_write_impl<cbor_write_policy_t>(w, refl, base);
+}
+
+inline error_t cbor_write_fields_impl(const cbor_sink_t& w, const reflection_t* refl, const void* base)
+{
+    return binary_write_fields_impl<cbor_write_policy_t>(w, refl, base);
 }
 
 /**
