@@ -55,7 +55,7 @@ struct spec_t<irange_t<Min, Max>> {
 
     static error_t read(irange_t<Min, Max>& out, const io_value_t& val)
     {
-        if (val.unsigned_integer() && val.uinteger() > uint64_t(std::numeric_limits<int64_t>::max())) {
+        if (val.is_unsigned() && val.uinteger() > uint64_t(std::numeric_limits<int64_t>::max())) {
             return error_t::handler_failure;
         }
         int64_t v = val.integer();

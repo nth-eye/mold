@@ -91,7 +91,7 @@ struct spec_t<T> {
     static error_t read(T& out, const io_value_t& val)
     {
         if constexpr (std::is_unsigned_v<T>) {
-            if (val.negative_integer()) {
+            if (val.is_negative()) {
                 MOLD_DEBUG_LOG("FAIL: Negative value for unsigned target.");
                 return error_t::handler_failure;
             }
@@ -102,7 +102,7 @@ struct spec_t<T> {
             }
             out = T(v);
         } else {
-            if (val.unsigned_integer() && val.uinteger() > uint64_t(std::numeric_limits<int64_t>::max())) {
+            if (val.is_unsigned() && val.uinteger() > uint64_t(std::numeric_limits<int64_t>::max())) {
                 MOLD_DEBUG_LOG("FAIL: Unsigned value out of signed range.");
                 return error_t::handler_failure;
             }
@@ -296,7 +296,7 @@ struct spec_t<std::optional<T>> {
         requires has_spec_read<T>
     {
         if constexpr (!is_homogenous_container<T>) {
-            if (val.null()) {
+            if (val.is_null()) {
                 out.reset();
                 return error_t::ok;
             }

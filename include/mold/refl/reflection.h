@@ -278,24 +278,24 @@ struct reflection_t {
      */
     static constexpr uint32_t dynamic_count = std::numeric_limits<uint32_t>::max();
 
-    reflection_span_t members = {};         ///< Direct child reflections, or single element type for arrays.
+    reflection_span_t members = {};             ///< Direct child reflections, or single element type for arrays.
 #if (MOLD_REFLECTION_TYPE_NAME_ENABLED)
-    std::string_view type = {};             ///< Member type name (debug/diagnostic only).
+    std::string_view type = {};                 ///< Member type name (debug/diagnostic only).
 #endif
 #if (MOLD_REFLECTION_NAME_NEEDED)
-    std::string_view name = {};             ///< Member name for aggregates; element type name for arrays.
+    std::string_view name = {};                 ///< Member name for aggregates; element type name for arrays.
 #endif
 #if (MOLD_REFLECTION_CBOR_ENABLED)
 #if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
-    std::span<const uint8_t> cbor_key;      ///< Pre-encoded CBOR key bytes (empty = use string name).
+    std::span<const uint8_t> cbor_key;          ///< Pre-encoded CBOR key bytes (empty = use string name).
 #endif
 #endif
 #if (MOLD_REFLECTION_SIZE_ENABLED)
-    uint32_t size = 0;                      ///< Size of the member in bytes.
+    uint32_t size = 0;                          ///< Size of the member in bytes.
 #endif
-    uint32_t offset = 0;                    ///< Byte offset of the member in the parent object.
-    uint32_t element_count = 0;             ///< Array element count: 0 for non-arrays, UINT32_MAX for dynamic.
-    const type_descriptor_t* desc = nullptr; ///< Per-type metadata (shared across nodes of same C++ type).
+    uint32_t offset = 0;                        ///< Byte offset of the member in the parent object.
+    uint32_t element_count = 0;                 ///< Array element count: 0 for non-arrays, UINT32_MAX for dynamic.
+    const type_descriptor_t* desc = nullptr;    ///< Per-type metadata (shared across nodes of same C++ type).
 };
 
 /**

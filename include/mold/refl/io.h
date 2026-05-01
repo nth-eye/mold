@@ -16,7 +16,7 @@ namespace mold {
 /**
  * @brief Decoded primitive value passed to `spec_t<T>::read`.
  *
- * After Frame 2 this is `primitive_t` directly — the previous vtable shim
+ * After Frame 2 this is `primitive_t` directly - the previous vtable shim
  * existed only to type-erase three near-identical format-specific primitive
  * types into a uniform interface, and the unified `primitive_t` makes that
  * shim unnecessary.
@@ -38,21 +38,21 @@ struct io_sink_t {
      *
      */
     struct vtable_t {
-        error_t (*write_bool  )(const void*, bool);
-        error_t (*write_sint  )(const void*, int64_t);
-        error_t (*write_uint  )(const void*, uint64_t);
-        error_t (*write_float )(const void*, double);
-        error_t (*write_string)(const void*, std::string_view);
+        error_t (*write_bool)   (const void*, bool);
+        error_t (*write_sint)   (const void*, int64_t);
+        error_t (*write_uint)   (const void*, uint64_t);
+        error_t (*write_float)  (const void*, double);
+        error_t (*write_string) (const void*, std::string_view);
     };
 
-    const vtable_t* vt;
-    const void*     impl;
+    error_t write_bool(bool v) const                { return vt->write_bool  (impl, v); }
+    error_t write_sint(int64_t v) const             { return vt->write_sint  (impl, v); }
+    error_t write_uint(uint64_t v) const            { return vt->write_uint  (impl, v); }
+    error_t write_float(double v) const             { return vt->write_float (impl, v); }
+    error_t write_string(std::string_view v) const  { return vt->write_string(impl, v); }
 
-    error_t write_bool  (bool v)             const { return vt->write_bool  (impl, v); }
-    error_t write_sint  (int64_t v)          const { return vt->write_sint  (impl, v); }
-    error_t write_uint  (uint64_t v)         const { return vt->write_uint  (impl, v); }
-    error_t write_float (double v)           const { return vt->write_float (impl, v); }
-    error_t write_string(std::string_view v) const { return vt->write_string(impl, v); }
+    const vtable_t* vt;
+    const void* impl;
 };
 
 /**
@@ -70,8 +70,8 @@ enum class io_type_t : uint8_t {
  * @brief Tagged payload passed to io_handler_t.
  *
  * Only a subset of the members is valid for a given event type:
- * - `prepare_value`:  `io_val` wraps the parsed primitive (or `slot_idx` for containers).
- * - `emit_or_next`:   `io_sink` wraps the output sink (or `previous_element` for iteration).
+ * - `prepare_value`: `io_val` wraps the parsed primitive (or `slot_idx` for containers).
+ * - `emit_or_next`: `io_sink` wraps the output sink (or `previous_element` for iteration).
  * - `visit_nullable`: `slot_idx` is 1 to initialize, 0 to peek.
  */
 struct io_data_t {

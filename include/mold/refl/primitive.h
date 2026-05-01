@@ -16,13 +16,13 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
-#include <cmath>
 #include "mold/util/concepts.h"
 
 namespace mold {
 
 /**
  * @brief Source format that produced a parsed primitive value.
+ *
  */
 enum class format_t : uint8_t {
     json,
@@ -33,9 +33,8 @@ enum class format_t : uint8_t {
 /**
  * @brief Concrete kind of a parsed primitive value.
  *
- * One value at a time — never composed. Distinct from the schema-side
- * `*_type_t` bitmask (which encodes "expected types" and may compose
- * `T | null` for nullable fields).
+ * One value at a time — never composed. Distinct from the schema-side `*_type_t` 
+ * bitmask (which encodes "expected types" and may compose `T | null` for nullable fields).
  */
 enum class kind_t : uint8_t {
     null,
@@ -66,26 +65,23 @@ struct primitive_t {
     constexpr primitive_t(format_t f, std::string_view v) : string_{v}, kind_{kind_t::string}, fmt_{f} {}
     constexpr primitive_t(format_t f, std::span<const uint8_t> v) : bytes_{v}, kind_{kind_t::bytes}, fmt_{f} {}
 
-    constexpr format_t fmt() const  { return fmt_; }
-    constexpr kind_t kind() const   { return kind_; }
-    constexpr bool null() const     { return kind_ == kind_t::null; }
-    constexpr bool is(kind_t k) const { return kind_ == k; }
-
-    constexpr bool boolean() const  { return boolean_; }
-    constexpr int64_t integer() const  { return kind_ == kind_t::uinteger ? int64_t(uinteger_) : integer_; }
-    constexpr uint64_t uinteger() const { return kind_ == kind_t::uinteger ? uinteger_ : uint64_t(integer_); }
-    constexpr bool negative_integer() const { return kind_ == kind_t::integer && integer_ < 0; }
-    constexpr bool unsigned_integer() const { return kind_ == kind_t::uinteger; }
-    constexpr double floating() const { return floating_; }
-    constexpr std::string_view string() const { return string_; }
-    constexpr std::span<const uint8_t> bytes() const { return bytes_; }
-    constexpr double number() const
+    constexpr format_t fmt() const      { return fmt_; }
+    constexpr kind_t kind() const       { return kind_; }
+    constexpr bool is(kind_t k) const   { return kind_ == k; }
+    constexpr bool is_null() const      { return is(kind_t::null); }
+    constexpr bool is_negative() const  { return is(kind_t::integer) && integer_ < 0; }
+    constexpr bool is_unsigned() const  { return is(kind_t::uinteger); }
+    constexpr auto integer() const      { return is(kind_t::uinteger) ? int64_t(uinteger_) : integer_; }
+    constexpr auto uinteger() const     { return is(kind_t::uinteger) ? uinteger_ : uint64_t(integer_); }
+    constexpr auto number() const
     {
-        if (kind_ == kind_t::integer)  return double(integer_);
-        if (kind_ == kind_t::uinteger) return double(uinteger_);
-        return floating_;
+        return double(is(kind_t::integer) ? integer_ :
+                      is(kind_t::uinteger) ? uinteger_ : floating_); 
     }
-
+    constexpr auto floating() const     { return floating_; }
+    constexpr auto boolean() const      { return boolean_; }
+    constexpr auto string() const       { return string_; }
+    constexpr auto bytes() const        { return bytes_; }
 private:
     union {
         bool boolean_;

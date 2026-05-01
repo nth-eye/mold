@@ -151,15 +151,15 @@ using cbor_primitive_t = primitive_t;
 constexpr cbor_type_t kind_to_cbor_type(kind_t k)
 {
     switch (k) {
-    case kind_t::null:     return cbor_type_t::null;
-    case kind_t::boolean:  return cbor_type_t::boolean;
-    case kind_t::integer:
-    case kind_t::uinteger: return cbor_type_t::integer;
-    case kind_t::floating: return cbor_type_t::floating;
-    case kind_t::string:   return cbor_type_t::string;
-    case kind_t::bytes:    return cbor_type_t::bytes;
+        case kind_t::null:      return cbor_type_t::null;
+        case kind_t::boolean:   return cbor_type_t::boolean;
+        case kind_t::uinteger:
+        case kind_t::integer:   return cbor_type_t::integer;
+        case kind_t::floating:  return cbor_type_t::floating;
+        case kind_t::string:    return cbor_type_t::string;
+        case kind_t::bytes:     return cbor_type_t::bytes;
+        default:                return cbor_type_t{};
     }
-    return cbor_type_t{};
 }
 
 /**

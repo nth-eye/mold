@@ -73,7 +73,7 @@ constexpr auto json_type_str(json_type_t type)
 }
 
 /**
- * @brief JSON primitive carrier — alias for the unified `primitive_t`.
+ * @brief JSON primitive carrier - alias for the unified `primitive_t`.
  *
  * Frame 2 collapses the three `*_primitive_t` types into one. The alias is
  * preserved so user-facing `spec_t<T>::json_read(T&, const json_primitive_t&)`
@@ -89,15 +89,14 @@ using json_primitive_t = primitive_t;
 constexpr json_type_t kind_to_json_type(kind_t k)
 {
     switch (k) {
-    case kind_t::null:     return json_type_t::null;
-    case kind_t::boolean:  return json_type_t::boolean;
-    case kind_t::integer:
-    case kind_t::uinteger: return json_type_t::integer;
-    case kind_t::floating: return json_type_t::floating;
-    case kind_t::string:   return json_type_t::string;
-    case kind_t::bytes:    break;  // JSON has no `bytes` wire form
+        case kind_t::null:      return json_type_t::null;
+        case kind_t::boolean:   return json_type_t::boolean;
+        case kind_t::integer:
+        case kind_t::uinteger:  return json_type_t::integer;
+        case kind_t::floating:  return json_type_t::floating;
+        case kind_t::string:    return json_type_t::string; // JSON has no `bytes` wire form
+        default:                return json_type_t{};
     }
-    return json_type_t{};
 }
 
 /**
@@ -115,8 +114,8 @@ struct json_result_t : primitive_t {
     constexpr json_result_t(json_ptr_t ptr, error_t err, Args&&... args) :
         primitive_t(format_t::json, std::forward<Args>(args)...), err_(err), ptr_(ptr)
     {}
-    constexpr auto err() const { return err_; }
-    constexpr auto end() const { return ptr_; }
+    constexpr auto err() const  { return err_; }
+    constexpr auto end() const  { return ptr_; }
     constexpr auto type() const { return kind_to_json_type(kind()); }
 private:
     error_t err_ = error_t::ok;
