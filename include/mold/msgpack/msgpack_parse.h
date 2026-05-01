@@ -165,7 +165,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
         const auto* refl = f.refl;
         const bool is_obj = msgpack_type_has(refl->msgpack_type, msgpack_type_t::object);
 
-        if (f.state == parse_state_t::post_item) {
+        if (f.post_item) {
             // --- Check completion or advance ---
             f.member_idx++;
 
@@ -206,7 +206,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
                 }
                 MOLD_TRY(msgpack_decode_container_size(header, ptr, end, f.container_size));
                 f.member_idx = 0;
-                f.state = parse_state_t::post_item;
+                f.post_item = true;
                 // Empty map: trigger done check
                 if (f.member_idx >= f.container_size) {
                     MOLD_TRY(stack.check_required(f));
@@ -222,7 +222,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
                 ptr++;
                 MOLD_TRY(msgpack_decode_container_size(header, ptr, end, f.container_size));
                 f.member_idx = 0;
-                f.state = parse_state_t::post_item;
+                f.post_item = true;
                 // Empty array: check done
                 if (f.member_idx >= f.container_size) {
                     const auto meta = stack.describe_array(refl);

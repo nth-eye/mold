@@ -12,15 +12,6 @@
 namespace mold {
 
 /**
- * @brief Validator state for iterative parsers.
- *
- */
-enum class parse_state_t : uint8_t {
-    initial,    ///< Starting point for any value.
-    post_item,  ///< Just finished a child item.
-};
-
-/**
  * @brief Stack frame for iterative parsing.
  *
  */
@@ -39,7 +30,7 @@ struct parse_frame_t {
     size_t container_size = 0;                      ///< Expected number of elements (CBOR only, ignored by JSON).
     size_t saved_flags_offset = 0;                  ///< Saved offset for flag buffer management.
     size_t flags_offset = 0;                        ///< Offset into global flags buffer.
-    parse_state_t state = parse_state_t::initial;   ///< Current state.
+    bool post_item = false;                         ///< False = initial state; true = just finished a child item.
     bool is_indefinite = false;                     ///< True if indefinite-length container (CBOR only).
 };
 

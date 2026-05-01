@@ -102,7 +102,7 @@ MOLD_NOINLINE inline error_t json_parse_impl(
         const auto* refl = f.refl;
         const bool is_obj = json_type_has(refl->json_type, json_type_t::object);
 
-        if (f.state == parse_state_t::post_item) {
+        if (f.post_item) {
             // --- Check completion or advance to next item ---
             eat_space();
             if (ptr >= end) {
@@ -160,7 +160,7 @@ MOLD_NOINLINE inline error_t json_parse_impl(
                 if (ptr >= end) {
                     return error_t::unexpected_eof;
                 }
-                f.state = parse_state_t::post_item;
+                f.post_item = true;
                 if (*ptr == '}') {
                     continue;
                 }
@@ -185,7 +185,7 @@ MOLD_NOINLINE inline error_t json_parse_impl(
                     }
                     continue;
                 }
-                f.state = parse_state_t::post_item;
+                f.post_item = true;
             } else {
                 // Primitive
                 json_result_t result = json_parse_primitive(ptr, end);

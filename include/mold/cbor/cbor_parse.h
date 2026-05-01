@@ -127,7 +127,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
         const auto* refl = f.refl;
         const bool is_obj = cbor_type_has(refl->cbor_type, cbor_type_t::object);
 
-        if (f.state == parse_state_t::post_item) {
+        if (f.post_item) {
             // --- Check completion or advance ---
             f.member_idx++;
 
@@ -170,7 +170,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
                 }
                 MOLD_TRY(decode_size(ai, f));
                 f.member_idx = 0;
-                f.state = parse_state_t::post_item;
+                f.post_item = true;
                 // Empty map: trigger done check
                 if (check_done(f)) {
                     MOLD_TRY(stack.check_required(f));
@@ -186,7 +186,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
                 ptr++;
                 MOLD_TRY(decode_size(ai, f));
                 f.member_idx = 0;
-                f.state = parse_state_t::post_item;
+                f.post_item = true;
                 // Empty array: check done
                 if (check_done(f)) {
                     const auto meta = stack.describe_array(refl);
