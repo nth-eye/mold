@@ -201,15 +201,8 @@ MOLD_NOINLINE inline error_t json_parse_impl(
                     return error_t::type_mismatch_primitive;
                 }
                 ptr = result.end();
-                if (f.base && refl->json_handler) {
-                    io_value_t val{&detail::json_value_vtable, &result};
-                    auto err_ptr = refl->json_handler(io_type_t::prepare_value, {
-                        .mptr = f.base, .io_val = &val
-                    });
-                    if (err_ptr) {
-                        return error_t(reinterpret_cast<uintptr_t>(err_ptr));
-                    }
-                }
+                MOLD_TRY(invoke_primitive_handler(refl->json_handler, f.base,
+                    &detail::json_value_vtable, &result));
                 if (!stack.pop()) {
                     return error_t::internal_logic_error;
                 }

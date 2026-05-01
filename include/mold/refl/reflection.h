@@ -343,6 +343,31 @@ inline size_t count_non_skipped(const reflection_t* refl, const void* base, io_h
     return count;
 }
 
+/**
+ * @brief Count elements yielded by a homogeneous container's `next` handler.
+ *
+ * Drives the `emit_or_next` event in a count-only loop, returning the number
+ * of elements without emitting anything. Used by CBOR/MessagePack writers to
+ * size the array header before emitting elements.
+ *
+ * @param handler Container handler from the reflection node
+ * @param base Pointer to the container instance
+ * @return Number of elements
+ */
+inline size_t count_homogeneous_elements(io_handler_t handler, const void* base)
+{
+    size_t cnt = 0;
+    io_data_t data {.cptr = base, .previous_element = nullptr};
+    while (true) {
+        data.previous_element = handler(io_type_t::emit_or_next, data);
+        if (!data.previous_element) {
+            break;
+        }
+        ++cnt;
+    }
+    return cnt;
+}
+
 template<class T> struct type_info_t;
 
 /**

@@ -45,6 +45,33 @@ struct array_meta_t {
 };
 
 /**
+ * @brief Hand a parsed primitive to the type's read handler.
+ *
+ * Shared between JSON, CBOR, and MessagePack parsers. The handler is expected
+ * to return either `nullptr` on success or `error_t` cast to `void*` on failure.
+ *
+ * @param handler Format-specific handler from the reflection node
+ * @param base Pointer to the destination object slot
+ * @param vtable Format-specific `io_value_t` vtable
+ * @param prim_ptr Pointer to the format-specific primitive value
+ * @return `error_t::ok` on success or the error reported by the handler
+ */
+inline error_t invoke_primitive_handler(io_handler_t handler, void* base,
+                                        const io_value_t::vtable_t* vtable,
+                                        const void* prim_ptr)
+{
+    if (!base || !handler) {
+        return error_t::ok;
+    }
+    io_value_t val{vtable, prim_ptr};
+    auto err_ptr = handler(io_type_t::prepare_value, {.mptr = base, .io_val = &val});
+    if (err_ptr) {
+        return error_t(reinterpret_cast<uintptr_t>(err_ptr));
+    }
+    return error_t::ok;
+}
+
+/**
  * @brief Shared stack management for iterative parsers.
  *
  * @tparam FormatPolicy Must provide:

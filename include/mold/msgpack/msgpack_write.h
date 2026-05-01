@@ -54,17 +54,7 @@ MOLD_NOINLINE inline error_t msgpack_write_impl(const msgpack_sink_t& w, const r
                 MOLD_DEBUG_LOG("FAIL: Homogeneous array missing element reflection during encode.");
                 return error_t::internal_logic_error;
             }
-            // Count elements first
-            size_t cnt = 0;
-            io_data_t count_data {.cptr = base, .previous_element = nullptr};
-            while (true) {
-                count_data.previous_element = handler(io_type_t::emit_or_next, count_data);
-                if (!count_data.previous_element) {
-                    break;
-                }
-                ++cnt;
-            }
-            // Write array header
+            size_t cnt = count_homogeneous_elements(handler, base);
             MOLD_TRY(w.write_array(cnt));
             // Write elements
             io_data_t ed {.cptr = base, .previous_element = nullptr};
