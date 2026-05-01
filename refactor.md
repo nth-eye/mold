@@ -267,6 +267,116 @@ flavours). The remaining items, with current disposition:
   indefinite-length encoding, so `msgpack_sink_t` does not have `write_indef_*`
   and there is nothing to dedupe.
 
+## Codex pass — hardening, strictness, error propagation
+
+A Codex run landed several review items in a single follow-up commit on this
+branch. They share enough plumbing (`*_primitive_t`, `io_value_t`, `io_sink_t`,
+every `spec_t<T>`) that splitting was not worth the churn.
+
+### What landed
+
+- __Iterative `*_skip_value` (review point 1)__. `cbor_skip_value`,
+  `msgpack_skip_value`, and `json_skip_value` rewritten as bounded-depth
+  iterative state machines (cap 64). Closes the recursion-via-skip stack-overflow
+  DoS path the README implicitly disclaimed. `json_skip_value` also gained
+  proper comma/colon/key validation in skipped regions instead of bracket-
+  counting only — fixes the related "skip accepts malformed" issue (point 5).
+- __JSON parser strictness (point 4)__. `json_parse_number` overflow-checks
+  the integer accumulator, rejects leading zeros, and requires at least one
+  digit after `.` and `e`/`E`. Mantissas larger than `INT64_MAX` promote to
+  `uint64_t`. `json_parse_string` rejects raw control characters (< 0x20).
+- __CBOR parser strictness__. `cbor_parse_primitive` rejects `_indef` AI on
+  the `uint`/`nint` major types. Unknown simple values now return
+  `invalid_simple` instead of silently decoding as null.
+- __Sink errors propagate__. `io_sink_t::write_*` returns `error_t`. Every
+  `spec_t<T>::emit` and per-format `*_emit` returns `error_t`. `*_write_impl`
+  checks the handler's return through a new `spec_invoke_emit` helper.
+  Sink-full ("buffer too small") now surfaces as `unexpected_eof` instead of
+  being silently dropped.
+- __Signed/unsigned integer split in `*_primitive_t`__. Adds
+  `negative_integer()` / `unsigned_integer()` accessors plus a runtime
+  `unsigned_integer_` flag; two new entries in `io_value_t::vtable_t` expose
+  the predicates. `spec_t<is_integer T>::read` refuses negative values for
+  unsigned targets and `> INT64_MAX` unsigned values for signed targets.
+  Closes a silent-misinterpretation hole on CBOR `mt=0` values in the
+  `2^63..2^64-1` range.
+- __`MOLD_TRY` hygiene (point 21)__. Wrapped in `do { ... } while(0)` and
+  renamed the introduced variable to `_mold_err`.
+
+### Measurements (Codex pass vs. P14 baseline)
+
+| Metric | After P14 | After Codex pass | Δ |
+|---|---|---|---|
+| `__text` | 28336 | 30648 | __+2312 B__ |
+| `__TEXT __const` | 3824 | 3824 | 0 |
+| `__DATA_CONST __const` | 6688 | __6736__ | __+48 B__ |
+| `__eh_frame` | 13080 | 13920 | +840 |
+| Stripped binary | 169920 | (rebuilt; same alignment cell) | ~0 |
+| `sizeof(parse_frame_t)` | 32 | 32 | 0 |
+| `sizeof(reflection_t)` | 88 | 88 | 0 |
+| Tests | 125 / 645 | __138 / 663__ | +13 cases |
+
+The +48 B in `.rodata` is the two extra `io_value_t::vtable_t` entries
+(`negative_integer`, `unsigned_integer`) × 3 vtables × 8 B. The +2.3 KB in
+`.text` is the cost of the iterative skip routines (~700 B), the tightened
+JSON number parser (~400 B), the error-propagation plumbing across every
+emit path (~800 B), and assorted strictness branches. All paid once.
+
+### Open follow-up: int/uint type-system cleanup
+
+The runtime `unsigned_integer_` flag is functional but architecturally
+backwards: the sign-track is a property the parser already knows at the
+type level. Three options were surveyed; see "Frame plan" below for the
+chosen direction.
+
+## Frame plan — primitive-type-system simplification
+
+Following the Codex pass, the int/uint flag plus the broader question
+"is the per-format primitive layer doing too much?" suggested a deeper
+look at the type-system shape. Five frames were considered:
+
+- __Frame 1 — type descriptors__. Extract per-type metadata (3 handlers,
+  3 type masks, `skip_null`) from `reflection_t` into a static
+  `type_descriptor_t` referenced by pointer. Each unique C++ type yields
+  one descriptor in `.rodata`; reflection nodes carry an 8-byte pointer
+  instead of ~28 B of inline type info. With `skip_null` moved into the
+  descriptor (it is purely a per-type property), the alignment slot
+  collapses cleanly: `reflection_t` shrinks from 88 B to 64 B
+  (with `MOLD_REFLECTION_CBOR_FIELD_KEYS=true`).
+- __Frame 2 — unified `primitive_t` and kill `io_value_t`__. Replace the
+  three near-identical `json_primitive_t` / `cbor_primitive_t` /
+  `msgpack_primitive_t` with one `primitive_t` carrying a `format_t` tag.
+  Drop `io_value_t` entirely — handlers take `primitive_t&` directly.
+  Generic types (`int`, `bool`, `string_view`, ...) collapse from three
+  near-duplicate `*_read` callbacks to one. Format-specific types (uuid,
+  bytes_view) keep per-format dispatch via `v.fmt`.
+- __Frame 3 — Frame 1 + Frame 2__. Combined, the descriptor holds one
+  handler (because the unified primitive_t means one handler per type
+  covers all formats) plus per-format type masks. Net: `reflection_t`
+  even smaller, descriptors smaller, vtable layer gone.
+- __Frame 4 — eliminate the type field entirely__. Derive object/array/
+  primitive from `(handler, members)`. Loses precision in error reporting.
+  Rejected as worse than Frame 1.
+- __Frame 5 — fully template-based, no reflection tree__. Tried in an
+  earlier version of the library; the binary-size and compile-time costs
+  were unacceptable. Rejected by user history.
+
+Frames 1, 2, 3 are being explored on sibling branches — see "Other
+branches" below.
+
+## Other branches
+
+All work is local; nothing is pushed.
+
+| Branch | Contents | Disposition |
+|---|---|---|
+| `refactor/review-batch-1` | Points 2, 3, 20, 14 + Codex pass + `refactor.md`. | Merge candidate. |
+| `refactor/review-batch-1-p15-light` | Light P15 helper-extraction (over P14, pre-Codex). | Held. Per-impl shrinks but section `.text` grows; net loss. |
+| `refactor/review-batch-1-p15-heavy` | Templated `binary_write_impl` (over light, pre-Codex). | Held. Templates do not actually share generated code. |
+| `refactor/review-batch-1-frame-1` | Frame 1 prototype (over Codex pass). | Exploratory; measure-only. |
+| `refactor/review-batch-1-frame-2` | Frame 2 prototype (over Codex pass). | Exploratory; measure-only. |
+| `refactor/review-batch-1-frame-3` | Frame 3 prototype (Frames 1+2 combined, over Codex pass). | Exploratory; measure-only. |
+
 ## Notes on methodology
 
 - Build configuration: `-DCMAKE_CXX_COMPILER=g++-14` `-DCMAKE_CXX_FLAGS="-Os -DNDEBUG -fdata-sections -ffunction-sections"`.
