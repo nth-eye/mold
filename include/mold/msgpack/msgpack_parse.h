@@ -273,7 +273,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
             {
                 msgpack_ptr_t key_start = ptr;
                 MOLD_TRY(msgpack_skip_value(ptr, end));
-                idx = stack.find_member_by_msgpack_key(f, {key_start, ptr});
+                idx = stack.template find_member_by_key<&reflection_t::msgpack_key>(f, {key_start, ptr});
             }
 #elif (MOLD_REFLECTION_NAME_NEEDED)
             {

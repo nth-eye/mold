@@ -241,7 +241,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
             {
                 cbor_ptr_t key_start = ptr;
                 MOLD_TRY(cbor_skip_value(ptr, end));
-                idx = stack.find_member_by_cbor_key(f, {key_start, ptr});
+                idx = stack.template find_member_by_key<&reflection_t::cbor_key>(f, {key_start, ptr});
             }
 #elif (MOLD_REFLECTION_NAME_NEEDED)
             uint8_t key_mt = *ptr & 0xe0;

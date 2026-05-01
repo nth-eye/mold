@@ -267,20 +267,26 @@ struct parse_stack_t {
 #if (MOLD_REFLECTION_FIELD_KEYS)
 
     /**
-     * @brief Find schema member by raw CBOR key bytes and mark as found.
+     * @brief Find schema member by raw wire-format key bytes and mark as found.
      *
      * Compares the raw wire bytes of the incoming key against the pre-encoded
-     * CBOR key stored in each member's reflection data.
+     * format-specific key stored in each member's reflection data. The format
+     * is selected by the `KeyMember` non-type template parameter — pass
+     * `&reflection_t::cbor_key` for CBOR, `&reflection_t::msgpack_key` for
+     * MessagePack.
      *
-     * @param frame Current object frame
-     * @param key_bytes Raw CBOR bytes of the incoming key
-     * @return Member index, size_t(-1) if not found, size_t(-2) if duplicate
+     * @tparam KeyMember Pointer-to-member of `reflection_t` selecting the
+     *                   format-encoded key span.
+     * @param  frame     Current object frame.
+     * @param  key_bytes Raw wire bytes of the incoming key.
+     * @return Member index, `size_t(-1)` if not found, `size_t(-2)` if duplicate.
      */
-    size_t find_member_by_cbor_key(const parse_frame_t& frame, std::span<const uint8_t> key_bytes)
+    template<auto KeyMember>
+    size_t find_member_by_key(const parse_frame_t& frame, std::span<const uint8_t> key_bytes)
     {
         const auto* refl = frame.refl;
         for (size_t i = 0; i < refl->members.size(); ++i) {
-            const auto& mk = refl->members[i].cbor_key;
+            const auto& mk = refl->members[i].*KeyMember;
             if (mk.empty()) {
                 continue;
             }
@@ -288,39 +294,7 @@ struct parse_stack_t {
                 std::equal(mk.begin(), mk.end(), key_bytes.begin()))
             {
                 if (flags[frame.flags_offset + i]) {
-                    MOLD_DEBUG_LOG("FAIL: Duplicate CBOR key.");
-                    return size_t(-2);
-                }
-                flags[frame.flags_offset + i] = true;
-                return i;
-            }
-        }
-        return size_t(-1);
-    }
-
-    /**
-     * @brief Find schema member by raw MessagePack key bytes and mark as found.
-     *
-     * Compares the raw wire bytes of the incoming key against the pre-encoded
-     * MessagePack key stored in each member's reflection data.
-     *
-     * @param frame Current object frame
-     * @param key_bytes Raw MessagePack bytes of the incoming key
-     * @return Member index, `size_t(-1)` if not found, `size_t(-2)` if duplicate
-     */
-    size_t find_member_by_msgpack_key(const parse_frame_t& frame, std::span<const uint8_t> key_bytes)
-    {
-        const auto* refl = frame.refl;
-        for (size_t i = 0; i < refl->members.size(); ++i) {
-            const auto& mk = refl->members[i].msgpack_key;
-            if (mk.empty()) {
-                continue;
-            }
-            if (mk.size() == key_bytes.size() &&
-                std::equal(mk.begin(), mk.end(), key_bytes.begin()))
-            {
-                if (flags[frame.flags_offset + i]) {
-                    MOLD_DEBUG_LOG("FAIL: Duplicate MessagePack key.");
+                    MOLD_DEBUG_LOG("FAIL: Duplicate field-key.");
                     return size_t(-2);
                 }
                 flags[frame.flags_offset + i] = true;

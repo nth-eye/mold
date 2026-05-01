@@ -424,7 +424,7 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
 #endif
 #if (MOLD_REFLECTION_CBOR_ENABLED)
 #if (MOLD_REFLECTION_FIELD_KEYS)
-    info.cbor_key = extract_cbor_key<Field>();
+    info.cbor_key = extract_key<detail::cbor_encoder, Field>();
 #endif
     if constexpr (is_homogenous_container<Field>) {
         static_assert(
@@ -440,7 +440,7 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
 #endif
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
 #if (MOLD_REFLECTION_FIELD_KEYS)
-    info.msgpack_key = extract_msgpack_key<Field>();
+    info.msgpack_key = extract_key<detail::msgpack_encoder, Field>();
 #endif
     if constexpr (is_homogenous_container<Field>) {
         static_assert(
@@ -494,13 +494,13 @@ private:
                     member_info_t<T, I>::offset())), ...);
 #if (MOLD_REFLECTION_CBOR_ENABLED && MOLD_REFLECTION_FIELD_KEYS)
                 ((arr[I].cbor_key.empty() ? (void)(arr[I].cbor_key = [] {
-                    constexpr auto& s = detail::cbor_key_storage_t<member_info_t<T, I>::name_array()>::encoded;
+                    constexpr auto& s = detail::key_storage_t<detail::cbor_encoder, member_info_t<T, I>::name_array()>::encoded;
                     return std::span{s.data(), s.size()};
                 }()) : (void)0), ...);
 #endif
 #if (MOLD_REFLECTION_MSGPACK_ENABLED && MOLD_REFLECTION_FIELD_KEYS)
                 ((arr[I].msgpack_key.empty() ? (void)(arr[I].msgpack_key = [] {
-                    constexpr auto& s = detail::msgpack_key_storage_t<member_info_t<T, I>::name_array()>::encoded;
+                    constexpr auto& s = detail::key_storage_t<detail::msgpack_encoder, member_info_t<T, I>::name_array()>::encoded;
                     return std::span{s.data(), s.size()};
                 }()) : (void)0), ...);
 #endif
