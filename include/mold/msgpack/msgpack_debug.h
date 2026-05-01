@@ -6,11 +6,36 @@
  * @brief Debug utilities for printing MessagePack schemas and parsed data.
  */
 
-#include "mold/refl/reflection.h"
+#include "mold/refl/pretty_common.h"
 
 namespace mold {
 
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
+
+/**
+ * @brief Pretty-print policy for MessagePack — selects `msgpack_type_t` bits
+ *        and the MessagePack handler from the reflection node's descriptor.
+ */
+struct msgpack_pretty_policy_t {
+
+    static constexpr auto null_bit     = msgpack_type_t::null;
+    static constexpr auto boolean_bit  = msgpack_type_t::boolean;
+    static constexpr auto integer_bit  = msgpack_type_t::integer;
+    static constexpr auto floating_bit = msgpack_type_t::floating;
+    static constexpr auto string_bit   = msgpack_type_t::string;
+    static constexpr auto bytes_bit    = msgpack_type_t::bytes;
+    static constexpr auto object_bit   = msgpack_type_t::object;
+    static constexpr auto array_bit    = msgpack_type_t::array;
+
+    static bool has(const reflection_t& r, msgpack_type_t bit)
+    {
+        return r.desc && msgpack_type_has(r.desc->msgpack_type, bit);
+    }
+    static io_handler_t handler(const reflection_t& r)
+    {
+        return r.desc ? r.desc->msgpack_handler : nullptr;
+    }
+};
 
 /**
  * @brief Print static schema definition (types and structure) for MessagePack.
@@ -21,91 +46,8 @@ namespace mold {
  */
 inline void msgpack_print_schema(const reflection_t& refl, int indent, int depth = 0)
 {
-    bool printed_any = false;
-    auto print_sep = [&] {
-        if (printed_any) {
-            MOLD_PRINT(" | ");
-        }
-        printed_any = true;
-    };
-    // Primitives
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::null))       { print_sep(); MOLD_PRINT("null"); }
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::boolean))    { print_sep(); MOLD_PRINT("bool"); }
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::integer))    { print_sep(); MOLD_PRINT("int"); }
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::floating))   { print_sep(); MOLD_PRINT("float"); }
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::string))     { print_sep(); MOLD_PRINT("string"); }
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::bytes))      { print_sep(); MOLD_PRINT("bytes"); }
-    // Object (map)
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::object)) {
-        print_sep();
-        MOLD_PRINT("{");
-        if (indent) {
-            MOLD_PRINT("\n");
-        }
-        for (size_t i = 0; i < refl.members.size(); ++i) {
-            const auto& member_refl = refl.members[i];
-            print_indent(indent, depth + 1);
-            MOLD_PRINT("\"%.*s\":", int(member_refl.name.size()), member_refl.name.data());
-            if (indent) {
-                MOLD_PRINT(" ");
-            }
-            msgpack_print_schema(member_refl, indent, depth + 1);
-            if (i < refl.members.size() - 1) {
-                MOLD_PRINT(",");
-            }
-            if (indent) {
-                MOLD_PRINT("\n");
-            }
-        }
-        print_indent(indent, depth);
-        MOLD_PRINT("}");
-    }
-    // Array
-    if (msgpack_type_has(refl.desc->msgpack_type, msgpack_type_t::array)) {
-        print_sep();
-        MOLD_PRINT("[");
-        if (indent) {
-            MOLD_PRINT("\n");
-        }
-        if (refl.desc->msgpack_handler) { // Homogeneous array
-            print_indent(indent, depth + 1);
-            if (!refl.members.empty()) {
-                msgpack_print_schema(refl.members[0], indent, depth + 1);
-            } else {
-                MOLD_PRINT("<missing>");
-            }
-            if (refl.element_count != reflection_t::dynamic_count) {
-                MOLD_PRINT(" * %u", refl.element_count);
-            } else {
-                MOLD_PRINT(" * ...");
-            }
-            if (indent) {
-                MOLD_PRINT("\n");
-            }
-        } else { // Heterogeneous array (tuple-like)
-            for (size_t i = 0; i < refl.members.size(); ++i) {
-                const auto& element_refl = refl.members[i];
-                print_indent(indent, depth + 1);
-                msgpack_print_schema(element_refl, indent, depth + 1);
-                if (i < refl.members.size() - 1) {
-                    MOLD_PRINT(",");
-                }
-                if (indent) {
-                    MOLD_PRINT("\n");
-                }
-            }
-        }
-        print_indent(indent, depth);
-        MOLD_PRINT("]");
-    }
-    if (!printed_any) {
-        MOLD_PRINT("any");
-    }
+    pretty_print_schema<msgpack_pretty_policy_t>(refl, indent, depth);
 }
-
-#endif
-
-#if (MOLD_REFLECTION_MSGPACK_ENABLED)
 
 /**
  * @brief Serialize MessagePack bytes to diagnostic notation.
@@ -128,95 +70,7 @@ MOLD_NOINLINE inline error_t msgpack_pretty_impl(const sink_t& w, msgpack_ptr_t&
     }
     uint8_t b = *ptr++;
 
-    auto handle_floating = [&] (double val) {
-        if (std::isnan(val)) {
-            MOLD_TRY(w.write_literal("NaN"));
-        } else if (std::isinf(val)) {
-            MOLD_TRY(w.write_literal(val > 0 ? "Infinity" : "-Infinity"));
-        } else if (val == 0 && std::signbit(val)) {
-            MOLD_TRY(w.write_literal("-0.0"));
-        } else {
-            MOLD_TRY(w.write_fmt_g(val));
-        }
-        return error_t::ok;
-    };
-
-    auto handle_string = [&] (size_t len) {
-        if (ptr + len > end) {
-            return error_t::unexpected_eof;
-        }
-        MOLD_TRY(w.write_byte('"'));
-        for (size_t i = 0; i < len; ++i) {
-            char c = ptr[i];
-            if (c == '"') {
-                MOLD_TRY(w.write_literal("\\\""));
-            } else if (c == '\\') {
-                MOLD_TRY(w.write_literal("\\\\"));
-            } else if (std::isprint(c)) {
-                MOLD_TRY(w.write_byte(uint8_t(c)));
-            } else {
-                MOLD_TRY(w.write_vfmt("\\x%02x", (unsigned char) c));
-            }
-        }
-        MOLD_TRY(w.write_byte('"'));
-        ptr += len;
-        return error_t::ok;
-    };
-
-    auto handle_bin = [&] (size_t len) {
-        if (ptr + len > end) {
-            return error_t::unexpected_eof;
-        }
-        MOLD_TRY(w.write_literal("h'"));
-        for (size_t i = 0; i < len; ++i) {
-            MOLD_TRY(w.write_vfmt("%02x", ptr[i]));
-        }
-        MOLD_TRY(w.write_byte('\''));
-        ptr += len;
-        return error_t::ok;
-    };
-
-    auto handle_array = [&] (size_t n) {
-        MOLD_TRY(w.write_byte('['));
-        for (size_t i = 0; i < n; ++i) {
-            if (i > 0) {
-                MOLD_TRY(w.write_byte(','));
-            }
-            if (indent) {
-                MOLD_TRY(w.write_byte('\n'));
-            }
-            MOLD_TRY(msgpack_pretty_impl(w, ptr, end, indent, depth + indent));
-        }
-        if (indent && n > 0) {
-            MOLD_TRY(w.write_byte('\n'));
-            MOLD_TRY(w.write_repeat(' ', depth));
-        }
-        MOLD_TRY(w.write_byte(']'));
-        return error_t::ok;
-    };
-
-    auto handle_map = [&] (size_t n) {
-        MOLD_TRY(w.write_byte('{'));
-        for (size_t i = 0; i < n; ++i) {
-            if (i > 0) {
-                MOLD_TRY(w.write_byte(','));
-            }
-            if (indent) {
-                MOLD_TRY(w.write_byte('\n'));
-            }
-            MOLD_TRY(msgpack_pretty_impl(w, ptr, end, indent, depth + indent));
-            MOLD_TRY(w.write_literal(indent ? ": " : ":"));
-            MOLD_TRY(msgpack_pretty_impl(w, ptr, end, indent, depth + indent, true));
-        }
-        if (indent && n > 0) {
-            MOLD_TRY(w.write_byte('\n'));
-            MOLD_TRY(w.write_repeat(' ', depth));
-        }
-        MOLD_TRY(w.write_byte('}'));
-        return error_t::ok;
-    };
-
-    auto handle_ext = [&] (size_t len) {
+    auto handle_ext = [&] (size_t len) -> error_t {
         if (ptr + 1 + len > end) {
             return error_t::unexpected_eof;
         }
@@ -240,187 +94,226 @@ MOLD_NOINLINE inline error_t msgpack_pretty_impl(const sink_t& w, msgpack_ptr_t&
     }
     // fixmap: 0x80-0x8f
     if ((b & 0xf0) == 0x80) {
-        return handle_map(b & 0x0f);
+        return pretty_emit_map_def(w, ptr, end, b & 0x0f, indent, depth, &msgpack_pretty_impl);
     }
     // fixarray: 0x90-0x9f
     if ((b & 0xf0) == 0x90) {
-        return handle_array(b & 0x0f);
+        return pretty_emit_array_def(w, ptr, end, b & 0x0f, indent, depth, &msgpack_pretty_impl);
     }
     // fixstr: 0xa0-0xbf
     if ((b & 0xe0) == 0xa0) {
-        return handle_string(b & 0x1f);
+        return pretty_emit_string(w, ptr, end, b & 0x1f);
     }
 
-    switch (b) 
+    switch (b)
     {
     // nil
-    case 0xc0:
-        return w.write_literal("null");
+    case 0xc0: return w.write_literal("null");
     // (unused)
-    case 0xc1:
-        return w.write_literal("<unused-0xc1>");
+    case 0xc1: return w.write_literal("<unused-0xc1>");
     // false
-    case 0xc2:
-        return w.write_literal("false");
+    case 0xc2: return w.write_literal("false");
     // true
-    case 0xc3:
-        return w.write_literal("true");
+    case 0xc3: return w.write_literal("true");
 
     // bin8
     case 0xc4: {
-        if (ptr >= end) { return error_t::unexpected_eof; }
+        if (ptr >= end) { 
+            return error_t::unexpected_eof; 
+        }
         size_t len = *ptr++;
-        return handle_bin(len);
+        return pretty_emit_bytes(w, ptr, end, len);
     }
     // bin16
     case 0xc5: {
-        if (ptr + 2 > end) { return error_t::unexpected_eof; }
-        size_t len = msgpack_getbe<uint16_t>(ptr); ptr += 2;
-        return handle_bin(len);
+        if (ptr + 2 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t len = msgpack_getbe<uint16_t>(ptr); 
+        return pretty_emit_bytes(w, ptr += 2, end, len);
     }
     // bin32
     case 0xc6: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        size_t len = msgpack_getbe<uint32_t>(ptr); ptr += 4;
-        return handle_bin(len);
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t len = msgpack_getbe<uint32_t>(ptr);
+        return pretty_emit_bytes(w, ptr += 4, end, len);
     }
-
     // ext8
     case 0xc7: {
-        if (ptr >= end) { return error_t::unexpected_eof; }
+        if (ptr >= end) { 
+            return error_t::unexpected_eof; 
+        }
         size_t len = *ptr++;
         return handle_ext(len);
     }
     // ext16
     case 0xc8: {
-        if (ptr + 2 > end) { return error_t::unexpected_eof; }
-        size_t len = msgpack_getbe<uint16_t>(ptr); ptr += 2;
+        if (ptr + 2 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t len = msgpack_getbe<uint16_t>(ptr); 
+        ptr += 2;
         return handle_ext(len);
     }
     // ext32
     case 0xc9: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        size_t len = msgpack_getbe<uint32_t>(ptr); ptr += 4;
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t len = msgpack_getbe<uint32_t>(ptr); 
+        ptr += 4;
         return handle_ext(len);
     }
-
     // float32
     case 0xca: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        auto val = uint_to_float(msgpack_getbe<uint32_t>(ptr)); ptr += 4;
-        return handle_floating(val);
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = uint_to_float(msgpack_getbe<uint32_t>(ptr)); 
+        ptr += 4;
+        return pretty_emit_floating(w, val);
     }
     // float64
     case 0xcb: {
-        if (ptr + 8 > end) { return error_t::unexpected_eof; }
-        auto val = uint_to_float(msgpack_getbe<uint64_t>(ptr)); ptr += 8;
-        return handle_floating(val);
+        if (ptr + 8 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = uint_to_float(msgpack_getbe<uint64_t>(ptr)); 
+        ptr += 8;
+        return pretty_emit_floating(w, val);
     }
-
     // uint8
     case 0xcc: {
-        if (ptr >= end) { return error_t::unexpected_eof; }
+        if (ptr >= end) { 
+            return error_t::unexpected_eof; 
+        }
         return w.write_fmt_llu(*ptr++);
     }
     // uint16
     case 0xcd: {
-        if (ptr + 2 > end) { return error_t::unexpected_eof; }
-        auto val = msgpack_getbe<uint16_t>(ptr); ptr += 2;
+        if (ptr + 2 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = msgpack_getbe<uint16_t>(ptr); 
+        ptr += 2;
         return w.write_fmt_llu(val);
     }
     // uint32
     case 0xce: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        auto val = msgpack_getbe<uint32_t>(ptr); ptr += 4;
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = msgpack_getbe<uint32_t>(ptr); 
+        ptr += 4;
         return w.write_fmt_llu(val);
     }
     // uint64
     case 0xcf: {
-        if (ptr + 8 > end) { return error_t::unexpected_eof; }
-        auto val = msgpack_getbe<uint64_t>(ptr); ptr += 8;
+        if (ptr + 8 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = msgpack_getbe<uint64_t>(ptr); 
+        ptr += 8;
         return w.write_fmt_llu(val);
     }
-
     // int8
     case 0xd0: {
-        if (ptr >= end) { return error_t::unexpected_eof; }
+        if (ptr >= end) { 
+            return error_t::unexpected_eof; 
+        }
         return w.write_fmt_lld(int8_t(*ptr++));
     }
     // int16
     case 0xd1: {
-        if (ptr + 2 > end) { return error_t::unexpected_eof; }
-        auto val = int16_t(msgpack_getbe<uint16_t>(ptr)); ptr += 2;
+        if (ptr + 2 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = int16_t(msgpack_getbe<uint16_t>(ptr)); 
+        ptr += 2;
         return w.write_fmt_lld(val);
     }
     // int32
     case 0xd2: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        auto val = int32_t(msgpack_getbe<uint32_t>(ptr)); ptr += 4;
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = int32_t(msgpack_getbe<uint32_t>(ptr)); 
+        ptr += 4;
         return w.write_fmt_lld(val);
     }
     // int64
     case 0xd3: {
-        if (ptr + 8 > end) { return error_t::unexpected_eof; }
-        auto val = int64_t(msgpack_getbe<uint64_t>(ptr)); ptr += 8;
+        if (ptr + 8 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        auto val = int64_t(msgpack_getbe<uint64_t>(ptr)); 
+        ptr += 8;
         return w.write_fmt_lld(val);
     }
-
-    // fixext1
+    // fixext1..fixext16
     case 0xd4: return handle_ext(1);
-    // fixext2
     case 0xd5: return handle_ext(2);
-    // fixext4
     case 0xd6: return handle_ext(4);
-    // fixext8
     case 0xd7: return handle_ext(8);
-    // fixext16
     case 0xd8: return handle_ext(16);
-
     // str8
     case 0xd9: {
-        if (ptr >= end) { return error_t::unexpected_eof; }
+        if (ptr >= end) { 
+            return error_t::unexpected_eof; 
+        }
         size_t len = *ptr++;
-        return handle_string(len);
+        return pretty_emit_string(w, ptr, end, len);
     }
     // str16
     case 0xda: {
-        if (ptr + 2 > end) { return error_t::unexpected_eof; }
-        size_t len = msgpack_getbe<uint16_t>(ptr); ptr += 2;
-        return handle_string(len);
+        if (ptr + 2 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t len = msgpack_getbe<uint16_t>(ptr);
+        return pretty_emit_string(w, ptr += 2, end, len);
     }
     // str32
     case 0xdb: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        size_t len = msgpack_getbe<uint32_t>(ptr); ptr += 4;
-        return handle_string(len);
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t len = msgpack_getbe<uint32_t>(ptr);
+        return pretty_emit_string(w, ptr += 4, end, len);
     }
-
     // array16
     case 0xdc: {
-        if (ptr + 2 > end) { return error_t::unexpected_eof; }
-        size_t n = msgpack_getbe<uint16_t>(ptr); ptr += 2;
-        return handle_array(n);
+        if (ptr + 2 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t n = msgpack_getbe<uint16_t>(ptr);
+        return pretty_emit_array_def(w, ptr += 2, end, n, indent, depth, &msgpack_pretty_impl);
     }
     // array32
     case 0xdd: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        size_t n = msgpack_getbe<uint32_t>(ptr); ptr += 4;
-        return handle_array(n);
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t n = msgpack_getbe<uint32_t>(ptr);
+        return pretty_emit_array_def(w, ptr += 4, end, n, indent, depth, &msgpack_pretty_impl);
     }
-
     // map16
     case 0xde: {
-        if (ptr + 2 > end) { return error_t::unexpected_eof; }
-        size_t n = msgpack_getbe<uint16_t>(ptr); ptr += 2;
-        return handle_map(n);
+        if (ptr + 2 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t n = msgpack_getbe<uint16_t>(ptr);
+        return pretty_emit_map_def(w, ptr += 2, end, n, indent, depth, &msgpack_pretty_impl);
     }
     // map32
     case 0xdf: {
-        if (ptr + 4 > end) { return error_t::unexpected_eof; }
-        size_t n = msgpack_getbe<uint32_t>(ptr); ptr += 4;
-        return handle_map(n);
+        if (ptr + 4 > end) { 
+            return error_t::unexpected_eof; 
+        }
+        size_t n = msgpack_getbe<uint32_t>(ptr);
+        return pretty_emit_map_def(w, ptr += 4, end, n, indent, depth, &msgpack_pretty_impl);
     }
-
     default:
         MOLD_TRY(w.write_literal("<unknown>"));
         return error_t::internal_logic_error;
