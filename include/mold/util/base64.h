@@ -53,12 +53,16 @@ constexpr size_t base64_encoded_size(size_t n)
 /**
  * @brief Compute the decoded byte length of a base64 string, accounting for padding.
 
- * @param sv Base64-encoded string (must be a multiple of 4 characters).
- * @return Number of decoded bytes, or 0 if `sv` is empty.
+ * @param sv Base64-encoded string. Returns 0 for empty strings or any string
+ *           whose length is not a multiple of 4 (malformed base64).
+ * @return Number of decoded bytes, or 0 on malformed length.
  */
 constexpr size_t base64_decoded_size(std::string_view sv)
 {
-    return sv.empty() ? 0 : sv.size() / 4 * 3
+    if (sv.empty() || sv.size() % 4 != 0) {
+        return 0;
+    }
+    return sv.size() / 4 * 3
         - (sv[sv.size() - 1] == '=')
         - (sv[sv.size() - 2] == '=');
 }

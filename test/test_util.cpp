@@ -166,3 +166,26 @@ TEST_CASE("base64 encode/decode")
         CHECK(out[2] == 0x63);
     }
 }
+
+TEST_CASE("base64_decoded_size length validation")
+{
+    SUBCASE("empty input")
+    {
+        CHECK(mold::base64_decoded_size("") == 0);
+    }
+    SUBCASE("non-multiple-of-4 lengths return 0 without out-of-bounds reads")
+    {
+        // Pre-fix this dereferenced sv[size-2] for size==1 (out-of-bounds).
+        CHECK(mold::base64_decoded_size("A") == 0);
+        CHECK(mold::base64_decoded_size("AB") == 0);
+        CHECK(mold::base64_decoded_size("ABC") == 0);
+        CHECK(mold::base64_decoded_size("ABCDE") == 0);
+    }
+    SUBCASE("valid lengths return correct decoded sizes")
+    {
+        CHECK(mold::base64_decoded_size("YWJj") == 3);
+        CHECK(mold::base64_decoded_size("YWI=") == 2);
+        CHECK(mold::base64_decoded_size("YQ==") == 1);
+        CHECK(mold::base64_decoded_size("YWJjZGVm") == 6);
+    }
+}
