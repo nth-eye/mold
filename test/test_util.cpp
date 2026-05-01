@@ -133,4 +133,36 @@ TEST_CASE("base64 encode/decode")
     {
         CHECK(mold::base64_decode("abc", nullptr) == 0); // not multiple of 4
     }
+    SUBCASE("'=' rejected outside padding positions")
+    {
+        uint8_t out[8];
+        // '=' as data character (positions 0 or 1) must be rejected.
+        CHECK(mold::base64_decode("==CD", out) == 0);
+        CHECK(mold::base64_decode("A=CD", out) == 0);
+        // "X=Y" with Y != '=' is malformed even in the last quad.
+        CHECK(mold::base64_decode("AA=B", out) == 0);
+        // '=' anywhere in a non-final quad is invalid.
+        CHECK(mold::base64_decode("AA==YWJj", out) == 0);
+        CHECK(mold::base64_decode("YWJ=YWJj", out) == 0);
+        // All-padding quad is invalid (would imply zero data bytes from 4 chars).
+        CHECK(mold::base64_decode("====", out) == 0);
+        // 3-char padding (`X===`) is invalid; checked via b == 255 after table fix.
+        CHECK(mold::base64_decode("A===", out) == 0);
+    }
+    SUBCASE("valid padding patterns still accepted")
+    {
+        uint8_t out[8];
+        // 1 byte -> "YQ=="
+        CHECK(mold::base64_decode("YQ==", out) == 1);
+        CHECK(out[0] == 0x61);
+        // 2 bytes -> "YWI="
+        CHECK(mold::base64_decode("YWI=", out) == 2);
+        CHECK(out[0] == 0x61);
+        CHECK(out[1] == 0x62);
+        // 3 bytes -> "YWJj"
+        CHECK(mold::base64_decode("YWJj", out) == 3);
+        CHECK(out[0] == 0x61);
+        CHECK(out[1] == 0x62);
+        CHECK(out[2] == 0x63);
+    }
 }

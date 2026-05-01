@@ -22,12 +22,15 @@ inline constexpr char base64_encode_table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg
 /**
  * @brief Lookup table mapping ASCII code points to 6-bit base64 values (255 = invalid).
  *
+ * The padding character `=` (ASCII 61) is mapped to 255 so that it can never be
+ * silently consumed as data. Valid padding placement is enforced separately by
+ * `base64_decode`.
  */
 inline constexpr uint8_t base64_decode_table[] = {
     255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
     255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
     255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,  62, 255, 255, 255,  63,
-     52,  53,  54,  55,  56,  57,  58,  59,  60,  61, 255, 255, 255,   0, 255, 255,
+     52,  53,  54,  55,  56,  57,  58,  59,  60,  61, 255, 255, 255, 255, 255, 255,
     255,   0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  10,  11,  12,  13,  14,
      15,  16,  17,  18,  19,  20,  21,  22,  23,  24,  25, 255, 255, 255, 255, 255,
     255,  26,  27,  28,  29,  30,  31,  32,  33,  34,  35,  36,  37,  38,  39,  40,
@@ -112,23 +115,33 @@ constexpr size_t base64_decode(std::string_view str, uint8_t* dst)
     size_t out = 0;
 
     for (size_t i = 0; i < str.size(); i += 4) {
+        const bool last = (i + 4 == str.size());
+        const char c2 = str[i + 2];
+        const char c3 = str[i + 3];
+        // '=' is allowed only as a suffix of the final quad (`xx==` or `xxx=`).
+        if (!last && (c2 == '=' || c3 == '=')) {
+            return 0;
+        }
+        if (c2 == '=' && c3 != '=') {
+            return 0;
+        }
         uint8_t a = base64_decode_table[uint8_t(str[i + 0])];
         uint8_t b = base64_decode_table[uint8_t(str[i + 1])];
-        uint8_t c = base64_decode_table[uint8_t(str[i + 2])];
-        uint8_t d = base64_decode_table[uint8_t(str[i + 3])];
-        if (a == 255 || b == 255) { 
+        if (a == 255 || b == 255) {
             return 0;
         }
         uint32_t v = (uint32_t(a) << 18) | (uint32_t(b) << 12);
         dst[out++] = v >> 16;
-        if (str[i + 2] != '=') {
+        if (c2 != '=') {
+            uint8_t c = base64_decode_table[uint8_t(c2)];
             if (c == 255) {
                 return 0;
             }
             v |= uint32_t(c) << 6;
             dst[out++] = (v >> 8) & 0xff;
         }
-        if (str[i + 3] != '=') {
+        if (c3 != '=') {
+            uint8_t d = base64_decode_table[uint8_t(c3)];
             if (d == 255) {
                 return 0;
             }
