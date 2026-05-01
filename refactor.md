@@ -370,12 +370,12 @@ All work is local; nothing is pushed.
 
 | Branch | Contents | Disposition |
 |---|---|---|
-| `refactor/review-batch-1` | Points 2, 3, 20, 14 + Codex pass + `refactor.md`. | Merge candidate. |
+| `refactor/review-batch-1` | Points 2, 3, 20, 14 + Codex pass + Frames 1+2 (Frame 3 contents) + `refactor.md`. | Merge candidate. |
 | `refactor/review-batch-1-p15-light` | Light P15 helper-extraction (over P14, pre-Codex). | Held. Per-impl shrinks but section `.text` grows; net loss. |
 | `refactor/review-batch-1-p15-heavy` | Templated `binary_write_impl` (over light, pre-Codex). | Held. Templates do not actually share generated code. |
-| `refactor/review-batch-1-frame-1` | Frame 1 prototype (over Codex pass). | Exploratory; measure-only. |
-| `refactor/review-batch-1-frame-2` | Frame 2 prototype (over Codex pass). | Exploratory; measure-only. |
-| `refactor/review-batch-1-frame-3` | Frame 3 prototype (Frames 1+2 combined, over Codex pass). | Exploratory; measure-only. |
+| `refactor/review-batch-1-frame-1` | Frame 1 prototype (descriptors only, over Codex pass). | Superseded by Frame 3 merge into batch. Kept for archaeology. |
+| `refactor/review-batch-1-frame-2` | Frame 2 prototype (unified primitive, over Codex pass). | Superseded by Frame 3 merge into batch. Kept for archaeology. |
+| `refactor/review-batch-1-frame-3` | Frame 3 prototype (Frames 1+2 combined, over Codex pass). | __Merged__ into `refactor/review-batch-1` as two commits (`4e2409a` Frame 2, `bd5734d` Frame 1 layered). |
 
 ## Frame measurements
 
@@ -447,24 +447,33 @@ Frame 1's __−24 B per node__. __Net binary: −2364 B.__
 | 2 | __−2412 B__ | 0 | __−180 lines__ (3 vtables + 3 primitive types) | Medium — ABI change for `spec_t<T>::*_read` signature |
 | 3 | −2364 B | __−24 B (−27%)__ | __−130 lines__ net | Medium |
 
-### Recommendation
+### Decision (merged)
 
-Frame 2 carries the bulk of the dividend — both in binary size and in
-source-code simplification (one primitive type instead of three, no
-vtable layer, simpler `spec_t<T>` API surface). Frame 1's `.text`
-penalty is entirely absorbed by Frame 2's removals once both are in
-place.
+Frame 3 (Frames 1 + 2 combined) was merged into
+`refactor/review-batch-1` as two commits replaying the conceptual
+narrative:
 
-If only one frame can be merged: __Frame 2__. The `.text` saving alone
-exceeds Frame 1 + Frame 2 individually; the simplification value is
-larger; and the lost RAM dimension (per-node `reflection_t` size)
-costs nothing if you're not running deep schemas.
+- `4e2409a` — Frame 2: unify `*_primitive_t`, kill `io_value_t` vtable.
+- `bd5734d` — Frame 1 layered: extract `type_descriptor_t`.
 
-If both: __Frame 3__. Doubles the per-node RAM win on top of Frame 2's
-gains, with negligible additional `.text` cost.
+Final state on `refactor/review-batch-1`:
 
-Frame 1 alone is dominated by Frame 3 on every axis — no reason to
-merge it standalone.
+| Metric | Codex base | After merge | Δ |
+|---|---:|---:|---:|
+| `__text` | 30648 | 30156 | __−492 B__ |
+| `__TEXT __const` | 3824 | 4096 | +272 |
+| `__DATA_CONST __const` | 6736 | 6008 | __−728 B__ |
+| `__eh_frame` | 13920 | 12792 | __−1128 B__ |
+| Sum of `.text` + read-only data | 58084 | 55720 | __−2364 B__ |
+| `sizeof(reflection_t)` | 88 | __64__ | __−24 B (−27%)__ |
+| `sizeof(parse_frame_t)` | 32 | 32 | 0 |
+| Tests | 138 / 663 | 138 / 663 | 0 |
+
+The merged change resolves the structural debt the Codex pass
+deliberately deferred (the runtime `unsigned_integer_` flag), reclaims
+the bulk of the binary win Frame 2 was responsible for, and lands the
+per-node RAM saving Frame 1 carried — all in one self-consistent merge
+without disturbing any test.
 
 ## Notes on methodology
 
