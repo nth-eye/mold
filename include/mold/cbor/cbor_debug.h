@@ -30,14 +30,14 @@ MOLD_NOINLINE inline void cbor_print_schema(const reflection_t& refl, int indent
         printed_any = true;
     };
     // Primitives
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::null))       { print_sep(); MOLD_PRINT("null"); }
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::boolean))    { print_sep(); MOLD_PRINT("bool"); }
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::integer))    { print_sep(); MOLD_PRINT("int"); }
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::floating))   { print_sep(); MOLD_PRINT("float"); }
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::string))     { print_sep(); MOLD_PRINT("string"); }
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::bytes))      { print_sep(); MOLD_PRINT("bytes"); }
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::null))       { print_sep(); MOLD_PRINT("null"); }
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::boolean))    { print_sep(); MOLD_PRINT("bool"); }
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::integer))    { print_sep(); MOLD_PRINT("int"); }
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::floating))   { print_sep(); MOLD_PRINT("float"); }
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::string))     { print_sep(); MOLD_PRINT("string"); }
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::bytes))      { print_sep(); MOLD_PRINT("bytes"); }
     // Object (map)
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::object)) {
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::object)) {
         print_sep();
         MOLD_PRINT("{");
         if (indent) {
@@ -62,13 +62,13 @@ MOLD_NOINLINE inline void cbor_print_schema(const reflection_t& refl, int indent
         MOLD_PRINT("}");
     }
     // Array
-    if (cbor_type_has(refl.cbor_type, cbor_type_t::array)) {
+    if (cbor_type_has(refl.desc->cbor_type, cbor_type_t::array)) {
         print_sep();
         MOLD_PRINT("[");
         if (indent) {
             MOLD_PRINT("\n");
         }
-        if (refl.cbor_handler) { // Homogeneous array
+        if (refl.desc->cbor_handler) { // Homogeneous array
             print_indent(indent, depth + 1);
             if (!refl.members.empty()) {
                 cbor_print_schema(refl.members[0], indent, depth + 1);

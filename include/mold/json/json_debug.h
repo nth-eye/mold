@@ -30,13 +30,13 @@ inline void json_print_schema(const reflection_t& refl, int indent, int depth = 
         printed_any = true;
     };
     // Primitives
-    if (json_type_has(refl.json_type, json_type_t::null))       { print_sep(); MOLD_PRINT("null"); }
-    if (json_type_has(refl.json_type, json_type_t::boolean))    { print_sep(); MOLD_PRINT("boolean"); }
-    if (json_type_has(refl.json_type, json_type_t::integer))    { print_sep(); MOLD_PRINT("integer"); }
-    if (json_type_has(refl.json_type, json_type_t::floating))   { print_sep(); MOLD_PRINT("floating"); }
-    if (json_type_has(refl.json_type, json_type_t::string))     { print_sep(); MOLD_PRINT("string"); }
+    if (json_type_has(refl.desc->json_type, json_type_t::null))       { print_sep(); MOLD_PRINT("null"); }
+    if (json_type_has(refl.desc->json_type, json_type_t::boolean))    { print_sep(); MOLD_PRINT("boolean"); }
+    if (json_type_has(refl.desc->json_type, json_type_t::integer))    { print_sep(); MOLD_PRINT("integer"); }
+    if (json_type_has(refl.desc->json_type, json_type_t::floating))   { print_sep(); MOLD_PRINT("floating"); }
+    if (json_type_has(refl.desc->json_type, json_type_t::string))     { print_sep(); MOLD_PRINT("string"); }
     // Object
-    if (json_type_has(refl.json_type, json_type_t::object)) {
+    if (json_type_has(refl.desc->json_type, json_type_t::object)) {
         print_sep();
         MOLD_PRINT("{");
         if (indent) {
@@ -61,13 +61,13 @@ inline void json_print_schema(const reflection_t& refl, int indent, int depth = 
         MOLD_PRINT("}");
     }
     // Array
-    if (json_type_has(refl.json_type, json_type_t::array)) {
+    if (json_type_has(refl.desc->json_type, json_type_t::array)) {
         print_sep();
         MOLD_PRINT("[");
         if (indent) {
             MOLD_PRINT("\n");
         }
-        if (refl.json_handler) { // Homogeneous array (std::vector, std::array)
+        if (refl.desc->json_handler) { // Homogeneous array (std::vector, std::array)
             print_indent(indent, depth + 1);
             if (!refl.members.empty()) {
                 json_print_schema(refl.members[0], indent, depth + 1);
