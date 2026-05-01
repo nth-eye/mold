@@ -6,15 +6,7 @@ remains open. Measurements were taken with `measure.sh` against an `-Os` build
 of `exec_mold` and `test_mold` on macOS arm64 / GCC 14.3.0, with
 `-fdata-sections -ffunction-sections`.
 
-## Branches
-
-All work is local; nothing is pushed.
-
-| Branch | Contents | Recommendation |
-|---|---|---|
-| `refactor/review-batch-1` | Points 2, 3, 20, 14 + this `refactor.md`. | Merge candidate. |
-| `refactor/review-batch-1-p15-light` | Adds the light P15 helper-extraction commit on top of P14. | Hold. Per-`_impl` symbols shrink (−160 B summed) but section `.text` and `.eh_frame` grow; net is a small loss. Kept for reference and future revisit. |
-| `refactor/review-batch-1-p15-heavy` | Branches from p15-light. Replaces the binary writers with a `binary_write_impl<Policy>` template in `include/mold/refl/write_common.h`. | Hold. Saves only 8 B `.text` vs. light. Templates do not actually share generated code — each instantiation is fully distinct. Not worth the extra abstraction. |
+See "Other branches" further down for the full branch table.
 
 ## Baseline (commit `8ad18ad`, before any work)
 
@@ -194,78 +186,99 @@ messier policy surface.
 
 Held in a sibling branch. Recommendation: __do not merge__.
 
-## Discarded for this batch / open follow-ups
+## Status of all 22 review items
 
-The original review listed 22 items; this batch took 6 (or 7 counting both P15
-flavours). The remaining items, with current disposition:
+The original review listed 22 items. After the explicit batch (P2/3/14/20),
+the Codex pass, and the Frame 3 merge, the breakdown is:
 
-### Held for design discussion
+### Closed
 
-- __Point 1 — iterative `cbor_skip_value` / `msgpack_skip_value`__. The README
-  promises "non-recursive, stack-based parsers" but both skip routines recurse
-  through nested arrays/maps. Adversarial input with deep nesting + a single
-  unknown key (with `allow_unexpected=true`) is a stack-overflow DoS path.
-  Fix: rewrite as iterative with a depth counter. Real security item; held only
-  because it touches the wire-format walkers and wants careful test coverage.
-- __Point 7 — two-pass CBOR encoder__. Definite-length CBOR requires a count
-  up front, so the encoder walks members for `count_non_skipped`, then again
-  to emit; for arrays it iterates the whole sequence twice. Two-line cure: add
-  a `size(const T&)` callback to `spec_t` (containers with O(1) size opt in;
-  others fall back to walking). Cleanly extends the `spec_t` surface, which is
-  why it's held — wants alignment on the API addition first.
-- __Point 13 — single-handler `reflection_t`__. Three handler pointers + three
-  type masks per node (`json_handler`, `cbor_handler`, `msgpack_handler`).
-  Saving 16 B/node × deep schema = real `.rodata` win. Tradeoff: handlers grow
-  slightly because they branch on format. Big refactor; want to validate
-  expected savings on a representative workload before committing.
+| # | Item | Where it landed |
+|---|---|---|
+| 1 | Iterative `*_skip_value` (DoS via recursion) | Codex pass (`27fb83e`) |
+| 2 | `base64_decode` accepts `=` outside padding | Batch P2 (`611f1bd`) |
+| 3 | `base64_decoded_size` OOB read on size 1 | Batch P3 (`b086ff9`) |
+| 4 | JSON number parsing strictness/precision | Codex pass (`27fb83e`) |
+| 5 | `json_skip_value` doesn't validate | Codex pass (`27fb83e`) |
+| 13 | Single-handler `reflection_t` (descriptor extraction) | Frame 3 merge (`bd5734d`) |
+| 14 | Shrink `parse_frame_t` 56 B → 32 B | Batch P14 (`4f652f0`) |
+| 16 | MsgPack indefinite-length plumbing | Dropped — investigation showed there was nothing to dedupe |
+| 20 | Collapse `parse_state_t` to `bool post_item` | Batch P20 (`475d841`) |
+| 21 | `MOLD_TRY` identifier shadowing | Codex pass (`27fb83e`) |
 
-### Held pending user decision
+Frame 2 (unify `*_primitive_t` + kill `io_value_t` vtable, `4e2409a`) was a
+new structural item that fell out of the int/uint discussion — not on the
+original list, but it's the single biggest binary win achieved (−2412 B).
 
-- __Point 8 — bulk `write_run` on the sink ABI__. User asked to think about it.
-  The cleanest fix is adding `bool (*put_run)(const uint8_t*, size_t, void*)`
-  alongside `put`, with a default fallback to looping over `put`. Shaves the
-  per-byte indirect call cost on `write_str` / `write_bytes` / `write_repeat`
-  / base64 encode loops.
+### Held — pending user decision
 
-### Out of scope for this batch (review pointed at; not implemented)
+- __Point 8 — bulk `write_run` on the sink ABI__. The cleanest fix is adding
+  `bool (*put_run)(const uint8_t*, size_t, void*)` alongside `put`, with a
+  default fallback to looping over `put`. Shaves the per-byte indirect call
+  cost on `write_str` / `write_bytes` / `write_repeat` / base64 encode loops.
 
-- __Point 4 — JSON number parsing strictness/precision__. Several issues:
-  silent `uint64_t` wrap on > 20-digit mantissas, no clamp on exponent
-  accumulation, accepts `1e` (no digits after exponent), accepts `01` (leading
-  zero), and `decimal / pow(10, dot)` is lossy for `0.1`-style inputs. Fix is
-  a pre-computed `pow10` table + accumulator pattern. Worth doing; needs a
-  thorough test corpus including RFC 8259 negative cases.
-- __Point 5 — `json_skip_value` doesn't validate__. With `allow_unexpected=true`,
-  malformed sub-documents pass as long as bracket depth balances. Fix is to
-  reuse the proper primitive parsers for non-bracket tokens.
-- __Point 6 — `\uXXXX` left literal in the result `string_view`__. Documented
-  limitation; downstream consumers expecting UTF-8 see the literal escape.
-  At minimum decode the BMP subset to UTF-8.
-- __Point 9 — replace `vsnprintf`-based number formatting__. Biggest standalone
-  `.text` win available (5–15 KB on Cortex-M with newlib). A custom `itoa` and
-  a Grisu2/Errol4-lite `dtoa` would also remove the libc dependency entirely.
-  Big change; worth a dedicated branch.
-- __Point 10 — `%g` round-trip__. Tied to #9: `%.17g` for `double`,
-  `%.9g` for `float` to guarantee `parse(emit(x)) == x`.
-- __Point 11 — compile-time perfect hash for `find_member`__. O(N) per key,
-  O(N²) per object. Fine for ≤16 fields; only worth it for wide structs.
-- __Point 18 — `bytes_view_t` `cap == 0` "read-only" sentinel__. Subtle and not
-  enforced. Cleaner: split into `bytes_view_t` (read) and `bytes_buf_t` (write).
-- __Point 19 — `vector_t` is 1024 lines for a serialization library__. The lib
-  only needs `push_back`/`size`/`data`/`full`. Extract a minimal
-  `static_vector<T,N>` (~100 lines) for internal use; ship the full `vector_t`
-  separately. Compile-time impact only — zero binary impact.
-- __Point 21 — `MOLD_TRY` name shadowing risk__. Macro re-uses identifier `e`;
-  inside scopes already containing an `auto e`, the second use shadows.
-  Rename to `_mold_e` or wrap in `do { ... } while(0)` with a hygienic name.
-- __Point 22 — cleanup tied to #7__.
+### Open — not yet attempted
 
-### Dropped
+| # | Item | Estimated payoff | Effort |
+|---|---|---|---|
+| 6 | `\uXXXX` left literal in result `string_view` (downstream expects UTF-8) | Correctness; tiny binary | Small (BMP subset is ~30 lines) |
+| 7 | Two-pass CBOR encoder; add `size(const T&)` to `spec_t` | ~30–100 B `.text`; better runtime for known-size containers | Small (extends `spec_t` API) |
+| 9 | Replace `vsnprintf`-based number formatting with `itoa` + Grisu2/Errol4-lite `dtoa` | __5–15 KB `.text`__ on Cortex-M with newlib; drops libc printf dependency | Large (correct `dtoa` is genuinely hard) |
+| 10 | `%g` round-trip (`%.17g` / `%.9g`) | Trivial in isolation; subsumed if #9 lands | Trivial |
+| 11 | Compile-time perfect hash for `find_member` | Only relevant for >16-field structs | Medium |
+| 18 | Split `bytes_view_t` into read/write types (drop `cap==0` sentinel) | API clarity; user-visible breaking change | Small |
+| 19 | `vector_t` STL-grade size — extract minimal `static_vector<T,N>` for internal use | Compile-time only; zero binary impact | Medium |
+| 22 | Cleanup tied to #7 | N/A standalone |  |
 
-- __Point 16 — duplicated `write_indef_*` plumbing in CBOR and MsgPack__.
-  Re-investigated and confirmed wrong: MessagePack's wire format has no
-  indefinite-length encoding, so `msgpack_sink_t` does not have `write_indef_*`
-  and there is nothing to dedupe.
+__Highest-value remaining:__ #9 — the only remaining item that recovers more
+binary than every refactor in this batch combined. Worth a dedicated branch.
+
+## Post-merge polish
+
+After Frame 3 was merged, four small commits landed that don't touch
+behaviour but tighten the result. None affects measurements meaningfully.
+
+| Commit | Subject | Impact |
+|---|---|---|
+| `9c87271` | Swap `kind_t::uinteger` and `kind_t::integer` order | Zero binary; matches CBOR mt=0 / MsgPack positive-fixint wire ordering |
+| `597f1ec` | Rename `negative_integer()` → `is_negative()`, `unsigned_integer()` → `is_unsigned()`, `null()` → `is_null()`; tighten layout | Zero binary; symmetry with `is(kind_t)` |
+| `9933b2b` | Normalise `main.cpp` demo formatting; collapse `number()` ternary | Zero binary; fixes asymmetric headers and the suspect `double(bool)` ternary |
+| `f55b500` | Collapse `msgpack_demo_t` into `outer_t` + `make_instance()` | −44 lines in `main.cpp`; MsgPack demo now exercises the full struct |
+
+## Ideas surfaced during the work
+
+Things that came up during the refactor that weren't on the original review
+list. Disposition unknown — flagging here for future consideration.
+
+- __`cbor_pretty_impl` and `msgpack_pretty_impl` are structural near-twins.__
+  Same nested array/map indentation, same `handle_array`/`handle_map` shape.
+  Could be unified the way Frame 2 unified the binary writers. Pretty-printing
+  isn't on any hot path so the win is purely source-line reduction (~150
+  lines). Low priority.
+
+- __`field_t<K, T>` semantic asymmetry across formats.__ With
+  `MOLD_REFLECTION_CBOR_FIELD_KEYS=true`, the same struct produces __different__
+  wire forms in CBOR (integer/structural keys) vs. JSON/MsgPack (string keys).
+  Currently a footnote in the per-table type list; could surprise a user
+  expecting cross-format equivalence. Two options: (a) document more loudly
+  in the README, (b) provide a way to use `field_t` keys uniformly across
+  formats. (a) preferred — option (b) breaks JSON's natural ergonomics.
+
+- __Branch hygiene at merge time.__ Once `refactor/review-batch-1` lands on
+  master, the five sibling branches (`p15-light`, `p15-heavy`, `frame-1`,
+  `frame-2`, `frame-3`) become git archaeology. Easy cleanup at merge time
+  — just delete them.
+
+- __Single-workload measurements.__ Every `__text` number in this document
+  comes from `exec_mold`, which exercises one schema. Reproducible but a
+  single point. A "wide schema" + "narrow schema" pair would give a fuller
+  picture of how mold scales with schema complexity. Probably not necessary
+  right now — but worth knowing the limitation.
+
+- __Stripped binary size unchanged across all commits.__ Every measurement
+  shows the stripped binary at exactly 169920 B. The exec_mold target is
+  small enough that strip-driven changes fall inside the alignment cell.
+  `__text` is the more sensitive metric for this codebase.
 
 ## Codex pass — hardening, strictness, error propagation
 
