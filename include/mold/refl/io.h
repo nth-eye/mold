@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include "mold/util/error.h"
 
 namespace mold {
 
@@ -31,6 +32,8 @@ struct io_value_t {
         bool             (*boolean )(const void*);
         int64_t          (*integer )(const void*);
         uint64_t         (*uinteger)(const void*);
+        bool             (*negative_integer)(const void*);
+        bool             (*unsigned_integer)(const void*);
         double           (*number  )(const void*);
         std::string_view (*string  )(const void*);
     };
@@ -42,6 +45,8 @@ struct io_value_t {
     bool             boolean()  const { return vt->boolean (impl); }
     int64_t          integer()  const { return vt->integer (impl); }
     uint64_t         uinteger() const { return vt->uinteger(impl); }
+    bool             negative_integer() const { return vt->negative_integer(impl); }
+    bool             unsigned_integer() const { return vt->unsigned_integer(impl); }
     double           number()   const { return vt->number  (impl); }
     std::string_view string()   const { return vt->string  (impl); }
 };
@@ -61,21 +66,21 @@ struct io_sink_t {
      *
      */
     struct vtable_t {
-        void (*write_bool  )(const void*, bool);
-        void (*write_sint  )(const void*, int64_t);
-        void (*write_uint  )(const void*, uint64_t);
-        void (*write_float )(const void*, double);
-        void (*write_string)(const void*, std::string_view);
+        error_t (*write_bool  )(const void*, bool);
+        error_t (*write_sint  )(const void*, int64_t);
+        error_t (*write_uint  )(const void*, uint64_t);
+        error_t (*write_float )(const void*, double);
+        error_t (*write_string)(const void*, std::string_view);
     };
 
     const vtable_t* vt;
     const void*     impl;
 
-    void write_bool  (bool v)             const { vt->write_bool  (impl, v); }
-    void write_sint  (int64_t v)          const { vt->write_sint  (impl, v); }
-    void write_uint  (uint64_t v)         const { vt->write_uint  (impl, v); }
-    void write_float (double v)           const { vt->write_float (impl, v); }
-    void write_string(std::string_view v) const { vt->write_string(impl, v); }
+    error_t write_bool  (bool v)             const { return vt->write_bool  (impl, v); }
+    error_t write_sint  (int64_t v)          const { return vt->write_sint  (impl, v); }
+    error_t write_uint  (uint64_t v)         const { return vt->write_uint  (impl, v); }
+    error_t write_float (double v)           const { return vt->write_float (impl, v); }
+    error_t write_string(std::string_view v) const { return vt->write_string(impl, v); }
 };
 
 /**

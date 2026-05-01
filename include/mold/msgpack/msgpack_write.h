@@ -96,7 +96,10 @@ MOLD_NOINLINE inline error_t msgpack_write_impl(const msgpack_sink_t& w, const r
     MOLD_ASSERT(handler);
     // Primitives (numbers, strings, booleans, bytes)
     io_sink_t sink{&detail::msgpack_sink_vtable, &w};
-    handler(io_type_t::emit_or_next, {.cptr = base, .io_sink = &sink});
+    auto err_ptr = handler(io_type_t::emit_or_next, {.cptr = base, .io_sink = &sink});
+    if (err_ptr) {
+        return error_t(reinterpret_cast<uintptr_t>(err_ptr));
+    }
     return error_t::ok;
 }
 

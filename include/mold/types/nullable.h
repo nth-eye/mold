@@ -92,10 +92,10 @@ struct spec_t<nullable_t<T>> {
         return spec_t<std::optional<T>>::read(out.inner, val);
     }
 
-    static void emit(const nullable_t<T>& in, const io_sink_t& sink)
+    static error_t emit(const nullable_t<T>& in, const io_sink_t& sink)
         requires has_spec_emit<std::optional<T>>
     {
-        spec_t<std::optional<T>>::emit(in.inner, sink);
+        return spec_t<std::optional<T>>::emit(in.inner, sink);
     }
 
     static void* prepare(nullable_t<T>& out, size_t slot_idx)

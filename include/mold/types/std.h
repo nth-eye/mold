@@ -29,9 +29,9 @@ struct spec_t<bool> {
         out = val.boolean();
     }
 
-    static void emit(const bool& in, const io_sink_t& sink)
+    static error_t emit(const bool& in, const io_sink_t& sink)
     {
-        sink.write_bool(in);
+        return sink.write_bool(in);
     }
 };
 
@@ -50,9 +50,9 @@ struct spec_t<std::string_view> {
         out = val.string();
     }
 
-    static void emit(const std::string_view& in, const io_sink_t& sink)
+    static error_t emit(const std::string_view& in, const io_sink_t& sink)
     {
-        sink.write_string(in);
+        return sink.write_string(in);
     }
 };
 
@@ -71,9 +71,9 @@ struct spec_t<std::string> {
         out = std::string(val.string());
     }
 
-    static void emit(const std::string& in, const io_sink_t& sink)
+    static error_t emit(const std::string& in, const io_sink_t& sink)
     {
-        sink.write_string(in);
+        return sink.write_string(in);
     }
 };
 
@@ -91,6 +91,10 @@ struct spec_t<T> {
     static error_t read(T& out, const io_value_t& val)
     {
         if constexpr (std::is_unsigned_v<T>) {
+            if (val.negative_integer()) {
+                MOLD_DEBUG_LOG("FAIL: Negative value for unsigned target.");
+                return error_t::handler_failure;
+            }
             uint64_t v = val.uinteger();
             if (v > std::numeric_limits<T>::max()) {
                 MOLD_DEBUG_LOG("FAIL: Unsigned value out of range.");
@@ -98,6 +102,10 @@ struct spec_t<T> {
             }
             out = T(v);
         } else {
+            if (val.unsigned_integer() && val.uinteger() > uint64_t(std::numeric_limits<int64_t>::max())) {
+                MOLD_DEBUG_LOG("FAIL: Unsigned value out of signed range.");
+                return error_t::handler_failure;
+            }
             int64_t v = val.integer();
             if (v < std::numeric_limits<T>::min() || v > std::numeric_limits<T>::max()) {
                 MOLD_DEBUG_LOG("FAIL: Signed value out of range.");
@@ -108,12 +116,12 @@ struct spec_t<T> {
         return error_t::ok;
     }
 
-    static void emit(const T& in, const io_sink_t& sink)
+    static error_t emit(const T& in, const io_sink_t& sink)
     {
         if constexpr (std::is_signed_v<T>) {
-            sink.write_sint(int64_t(in));
+            return sink.write_sint(int64_t(in));
         } else {
-            sink.write_uint(uint64_t(in));
+            return sink.write_uint(uint64_t(in));
         }
     }
 };
@@ -139,9 +147,9 @@ struct spec_t<T> {
         return err;
     }
 
-    static void emit(const T& in, const io_sink_t& sink)
+    static error_t emit(const T& in, const io_sink_t& sink)
     {
-        spec_t<underlying>::emit(static_cast<underlying>(in), sink);
+        return spec_t<underlying>::emit(static_cast<underlying>(in), sink);
     }
 };
 
@@ -161,9 +169,9 @@ struct spec_t<T> {
         out = T(val.number());
     }
 
-    static void emit(const T& in, const io_sink_t& sink)
+    static error_t emit(const T& in, const io_sink_t& sink)
     {
-        sink.write_float(double(in));
+        return sink.write_float(double(in));
     }
 };
 
@@ -189,9 +197,9 @@ struct spec_t<float16_t> {
         out = float16_t(float(val.number()));
     }
 
-    static void emit(const float16_t& in, const io_sink_t& sink)
+    static error_t emit(const float16_t& in, const io_sink_t& sink)
     {
-        sink.write_float(double(float(in)));
+        return sink.write_float(double(float(in)));
     }
 };
 
@@ -297,12 +305,13 @@ struct spec_t<std::optional<T>> {
         return error_t(reinterpret_cast<uintptr_t>(spec_invoke_read(contained, val)));
     }
 
-    static void emit(const std::optional<T>& in, const io_sink_t& sink)
+    static error_t emit(const std::optional<T>& in, const io_sink_t& sink)
         requires has_spec_emit<T>
     {
         if (in.has_value()) {
-            spec_t<T>::emit(*in, sink);
+            return error_t(reinterpret_cast<uintptr_t>(spec_invoke_emit(*in, sink)));
         }
+        return error_t::ok;
     }
 
     static void* prepare(std::optional<T>& out, size_t slot_idx)

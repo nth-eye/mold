@@ -90,17 +90,17 @@ struct spec_t<bytes_view_t> {
         return error_t::ok;
     }
 
-    static void json_emit(const bytes_view_t& in, const json_sink_t& sink)
+    static error_t json_emit(const bytes_view_t& in, const json_sink_t& sink)
     {
         constexpr size_t chunk = 48;
-        sink.write_byte('"');
+        MOLD_TRY(sink.write_byte('"'));
         char buf[64];
         for (size_t i = 0; i < in.len; i += chunk) {
             size_t n = std::min(chunk, in.len - i);
             size_t written = base64_encode(in.ptr + i, n, buf);
-            sink.write_str({buf, written});
+            MOLD_TRY(sink.write_str({buf, written}));
         }
-        sink.write_byte('"');
+        return sink.write_byte('"');
     }
 
 #endif
@@ -120,9 +120,9 @@ struct spec_t<bytes_view_t> {
         return error_t::ok;
     }
 
-    static void cbor_emit(const bytes_view_t& in, const cbor_sink_t& sink)
+    static error_t cbor_emit(const bytes_view_t& in, const cbor_sink_t& sink)
     {
-        sink.write_data({in.ptr, in.len});
+        return sink.write_data({in.ptr, in.len});
     }
 
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
@@ -142,9 +142,9 @@ struct spec_t<bytes_view_t> {
         return error_t::ok;
     }
 
-    static void msgpack_emit(const bytes_view_t& in, const msgpack_sink_t& sink)
+    static error_t msgpack_emit(const bytes_view_t& in, const msgpack_sink_t& sink)
     {
-        sink.write_data({in.ptr, in.len});
+        return sink.write_data({in.ptr, in.len});
     }
 
 #endif
@@ -230,11 +230,11 @@ struct spec_t<bytes_t<N>> {
         return error_t::ok;
     }
 
-    static void json_emit(const bytes_t<N>& in, const json_sink_t& sink)
+    static error_t json_emit(const bytes_t<N>& in, const json_sink_t& sink)
     {
         char buf[base64_encoded_size(N)];
         size_t n = base64_encode(in.data, in.len, buf);
-        sink.write_escaped_string({buf, n});
+        return sink.write_escaped_string({buf, n});
     }
 
 #endif
@@ -250,9 +250,9 @@ struct spec_t<bytes_t<N>> {
         return error_t::ok;
     }
 
-    static void cbor_emit(const bytes_t<N>& in, const cbor_sink_t& sink)
+    static error_t cbor_emit(const bytes_t<N>& in, const cbor_sink_t& sink)
     {
-        sink.write_data({in.data, in.len});
+        return sink.write_data({in.data, in.len});
     }
 
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
@@ -268,9 +268,9 @@ struct spec_t<bytes_t<N>> {
         return error_t::ok;
     }
 
-    static void msgpack_emit(const bytes_t<N>& in, const msgpack_sink_t& sink)
+    static error_t msgpack_emit(const bytes_t<N>& in, const msgpack_sink_t& sink)
     {
-        sink.write_data({in.data, in.len});
+        return sink.write_data({in.data, in.len});
     }
 
 #endif

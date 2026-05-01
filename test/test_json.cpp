@@ -231,6 +231,80 @@ TEST_CASE("JSON rejects type mismatch")
     CHECK(mold::json_to(instance, sv) == mold::error_t::type_mismatch_primitive);
 }
 
+struct json_string_field_t {
+    std::string text;
+};
+
+struct json_i64_struct_t {
+    int64_t val;
+};
+
+struct json_emit_int_t {
+    int value;
+};
+
+TEST_CASE("JSON rejects malformed numbers")
+{
+    const char* cases[] = {
+        R"({"bounded": -})",
+        R"({"bounded": 01})",
+        R"({"bounded": 1.})",
+        R"({"bounded": 1e})",
+        R"({"bounded": 1e+})",
+    };
+
+    for (const char* json : cases) {
+        std::string_view sv = json;
+        ranged_t instance = {};
+        CHECK(mold::json_to(instance, sv) == mold::error_t::invalid_literal);
+    }
+}
+
+TEST_CASE("JSON rejects raw control characters in strings")
+{
+    static const char json[] = "{\"text\":\"line\nbreak\"}";
+    std::string_view sv = json;
+    json_string_field_t instance = {};
+    CHECK(mold::json_to(instance, sv) == mold::error_t::invalid_escape);
+}
+
+TEST_CASE("JSON validates skipped unexpected values")
+{
+    static const char json[] = R"({"bounded": 50, "extra": {"bad": }})";
+    std::string_view sv = json;
+    ranged_t instance = {};
+    CHECK(mold::json_to(instance, sv, true) != mold::error_t::ok);
+}
+
+TEST_CASE("JSON rejects uint64 values that do not fit signed targets")
+{
+    static const char json[] = R"({"val": 9223372036854775808})";
+    std::string_view sv = json;
+    json_i64_struct_t instance = {};
+    CHECK(mold::json_to(instance, sv) == mold::error_t::handler_failure);
+}
+
+TEST_CASE("JSON propagates primitive emit sink failures")
+{
+    struct fail_once_t {
+        size_t count = 0;
+        size_t fail_at = 0;
+    } state {
+        .fail_at = std::string_view("{\"value\":").size()
+    };
+
+    json_emit_int_t instance = {.value = 123456789};
+    auto err = mold::json_from(instance, [](uint8_t, void* ctx) {
+        auto* s = static_cast<fail_once_t*>(ctx);
+        if (s->count++ == s->fail_at) {
+            return false;
+        }
+        return true;
+    }, &state, 0);
+
+    CHECK(err == mold::error_t::unexpected_eof);
+}
+
 // ---------------------------------------------------------------
 // Enum round-trip
 // ---------------------------------------------------------------

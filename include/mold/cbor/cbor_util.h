@@ -13,6 +13,7 @@
 #include <limits>
 #include <bit>
 #include <span>
+#include <array>
 #include "mold/util/error.h"
 #include "mold/util/enum.h"
 #include "mold/util/common.h"
@@ -144,8 +145,8 @@ constexpr T cbor_getbe(cbor_ptr_t p)
 struct cbor_primitive_t {
     constexpr cbor_primitive_t() : type_{cbor_type_t::null} {}
     constexpr cbor_primitive_t(is_boolean auto val) : boolean_{val}, type_{cbor_type_t::boolean} {}
-    constexpr cbor_primitive_t(int64_t val) : integer_{val}, type_{cbor_type_t::integer} {}
-    constexpr cbor_primitive_t(uint64_t val) : uinteger_{val}, type_{cbor_type_t::integer} {}
+    constexpr cbor_primitive_t(int64_t val) : integer_{val}, type_{cbor_type_t::integer}, unsigned_integer_{false} {}
+    constexpr cbor_primitive_t(uint64_t val) : uinteger_{val}, type_{cbor_type_t::integer}, unsigned_integer_{true} {}
     constexpr cbor_primitive_t(is_floating auto val) : floating_{val}, type_{cbor_type_t::floating} {}
     constexpr cbor_primitive_t(std::string_view val) : string_{val}, type_{cbor_type_t::string} {}
     constexpr cbor_primitive_t(std::span<const uint8_t> val) : bytes_{val}, type_{cbor_type_t::bytes} {}
@@ -154,12 +155,14 @@ struct cbor_primitive_t {
     constexpr bool null() const             { return type_ == cbor_type_t::null; }
     constexpr auto type() const             { return type_; }
     constexpr auto boolean() const          { MOLD_CBOR_GET(cbor_type_t::boolean, boolean_, false); }
-    constexpr auto integer() const          { MOLD_CBOR_GET(cbor_type_t::integer, integer_, int64_t(0)); }
-    constexpr auto uinteger() const         { MOLD_CBOR_GET(cbor_type_t::integer, uint64_t(integer_), uint64_t(0)); }
+    constexpr auto integer() const          { MOLD_ASSERT(is(cbor_type_t::integer)); return unsigned_integer_ ? int64_t(uinteger_) : integer_; }
+    constexpr auto uinteger() const         { MOLD_ASSERT(is(cbor_type_t::integer)); return unsigned_integer_ ? uinteger_ : uint64_t(integer_); }
+    constexpr auto negative_integer() const { return is(cbor_type_t::integer) && !unsigned_integer_ && integer_ < 0; }
+    constexpr auto unsigned_integer() const { return is(cbor_type_t::integer) && unsigned_integer_; }
     constexpr auto floating() const         { MOLD_CBOR_GET(cbor_type_t::floating, floating_, NAN); }
     constexpr auto string() const           { MOLD_CBOR_GET(cbor_type_t::string, string_, std::string_view{}); }
     constexpr auto bytes() const            { MOLD_CBOR_GET(cbor_type_t::bytes, bytes_, std::span<const uint8_t>{}); }
-    constexpr auto number() const           { return is(cbor_type_t::integer) ? double(integer_) : floating(); }
+    constexpr auto number() const           { return is(cbor_type_t::integer) ? (unsigned_integer_ ? double(uinteger_) : double(integer_)) : floating(); }
 #undef MOLD_CBOR_GET
 private:
     union {
@@ -171,6 +174,7 @@ private:
         std::span<const uint8_t> bytes_;
     };
     cbor_type_t type_;
+    bool unsigned_integer_ = false;
 };
 
 /**
@@ -251,9 +255,15 @@ constexpr cbor_result_t cbor_parse_primitive(cbor_ptr_t ptr, cbor_ptr_t end)
     switch (mt) 
     {
     case +cbor_mt_t::uint:
+        if (ai == +cbor_ai_t::_indef) {
+            return {ptr, error_t::invalid_indef_mt};
+        }
         return {ptr, error_t::ok, val};
         
     case +cbor_mt_t::nint:
+        if (ai == +cbor_ai_t::_indef) {
+            return {ptr, error_t::invalid_indef_mt};
+        }
         return {ptr, error_t::ok, int64_t(~val)};
         
     case +cbor_mt_t::data:
@@ -290,8 +300,8 @@ constexpr cbor_result_t cbor_parse_primitive(cbor_ptr_t ptr, cbor_ptr_t end)
             return {ptr, error_t::ok, uint_to_float(uint32_t(val))};
         case +cbor_simple_t::float64:
             return {ptr, error_t::ok, uint_to_float(uint64_t(val))};
-        default: // Other simple values treated as null for now
-            return {ptr, error_t::ok};
+        default:
+            return {ptr, error_t::invalid_simple};
         }
         default: // Array, map, tag are not primitives
             return {ptr - 1, error_t::type_mismatch_structure};
@@ -307,92 +317,155 @@ constexpr cbor_result_t cbor_parse_primitive(cbor_ptr_t ptr, cbor_ptr_t end)
  */
 constexpr error_t cbor_skip_value(cbor_ptr_t& ptr, cbor_ptr_t end)
 {
+    struct skip_frame_t {
+        uint64_t remaining = 0;
+        cbor_mt_t mt = cbor_mt_t::arr;
+        bool indefinite = false;
+    };
+    constexpr size_t max_depth = 64;
+    std::array<skip_frame_t, max_depth> stack = {};
+    size_t top = 0;
+
+    auto push = [&](skip_frame_t f) -> error_t {
+        if (top >= stack.size()) {
+            return error_t::array_size_mismatch;
+        }
+        stack[top++] = f;
+        return error_t::ok;
+    };
+
+    auto complete_item = [&]() -> error_t {
+        for (;;) {
+            if (top == 0) {
+                return error_t::ok;
+            }
+            auto& parent = stack[top - 1];
+            if (parent.indefinite) {
+                if (parent.mt == cbor_mt_t::map) {
+                    ++parent.remaining;
+                }
+                return error_t::ok;
+            }
+            if (parent.remaining == 0) {
+                return error_t::internal_logic_error;
+            }
+            --parent.remaining;
+            if (parent.remaining != 0) {
+                return error_t::ok;
+            }
+            --top;
+        }
+    };
+
     if (ptr >= end) {
         return error_t::unexpected_eof;
     }
-    auto mt = cbor_mt_t(*ptr & 0xe0);
-    auto ai = uint8_t(*ptr++ & 0x1f);
-    auto [err, val, next] = cbor_decode_ai(ai, ptr, end);
 
-    if (err != error_t::ok) {
-        return err;
-    }
-    ptr = next;
-    
-    switch (mt) 
-    {
-    case cbor_mt_t::uint:
-    case cbor_mt_t::nint:
-        return error_t::ok;
-    
-    case cbor_mt_t::data:
-    case cbor_mt_t::text:
-        if (ai == +cbor_ai_t::_indef) {
-            // Skip indefinite string chunks
-            while (ptr < end && *ptr != 0xff) {
-                MOLD_TRY(cbor_skip_value(ptr, end));
-            }
-            if (ptr >= end) {
-                return error_t::unexpected_eof;
-            }
-            ptr++; // skip break
-        } else {
-            if (ptr + val > end) {
-                return error_t::unexpected_eof;
-            }
-            ptr += val;
+    for (;;) {
+        if (ptr >= end) {
+            return error_t::unexpected_eof;
         }
-        return error_t::ok;
-    
-    case cbor_mt_t::arr:
-        if (ai == +cbor_ai_t::_indef) {
-            while (ptr < end && *ptr != 0xff) {
-                MOLD_TRY(cbor_skip_value(ptr, end));
+
+        if (top > 0 && stack[top - 1].indefinite && *ptr == 0xff) {
+            auto done = stack[top - 1];
+            if (done.mt == cbor_mt_t::map && (done.remaining & 1u)) {
+                return error_t::invalid_break;
             }
-            if (ptr >= end) {
-                return error_t::unexpected_eof;
+            ++ptr;
+            --top;
+            MOLD_TRY(complete_item());
+            if (top == 0) {
+                return error_t::ok;
             }
-            ptr++; // skip break
-        } else {
-            for (uint64_t i = 0; i < val; ++i) {
-                MOLD_TRY(cbor_skip_value(ptr, end));
+            continue;
+        }
+
+        auto mt = cbor_mt_t(*ptr & 0xe0);
+        auto ai = uint8_t(*ptr++ & 0x1f);
+
+        if (top > 0 &&
+            (stack[top - 1].mt == cbor_mt_t::data || stack[top - 1].mt == cbor_mt_t::text))
+        {
+            if (mt != stack[top - 1].mt || ai == +cbor_ai_t::_indef) {
+                return error_t::invalid_indef_string;
             }
         }
-        return error_t::ok;
-    
-    case cbor_mt_t::map:
-        if (ai == +cbor_ai_t::_indef) {
-            while (ptr < end && *ptr != 0xff) {
-                MOLD_TRY(cbor_skip_value(ptr, end));
-                MOLD_TRY(cbor_skip_value(ptr, end));
-            }
-            if (ptr >= end) {
-                return error_t::unexpected_eof;
-            }
-            ptr++; // skip break
-        } else {
-            for (uint64_t i = 0; i < val; ++i) {
-                MOLD_TRY(cbor_skip_value(ptr, end));
-                MOLD_TRY(cbor_skip_value(ptr, end));
-            }
+
+        auto [err, val, next] = cbor_decode_ai(ai, ptr, end);
+
+        if (err != error_t::ok) {
+            return err;
         }
-        return error_t::ok;
-    
-    case cbor_mt_t::tag:
-        return cbor_skip_value(ptr, end);
-    
-    case cbor_mt_t::simple:
-        if (ai == +cbor_ai_t::_indef) {
-            return error_t::invalid_break;
+        ptr = next;
+
+        switch (mt)
+        {
+        case cbor_mt_t::uint:
+        case cbor_mt_t::nint:
+            if (ai == +cbor_ai_t::_indef) {
+                return error_t::invalid_indef_mt;
+            }
+            MOLD_TRY(complete_item());
+            break;
+
+        case cbor_mt_t::data:
+        case cbor_mt_t::text:
+            if (ai == +cbor_ai_t::_indef) {
+                MOLD_TRY(push({0, mt, true}));
+            } else {
+                if (uint64_t(end - ptr) < val) {
+                    return error_t::unexpected_eof;
+                }
+                ptr += val;
+                MOLD_TRY(complete_item());
+            }
+            break;
+
+        case cbor_mt_t::arr:
+            if (ai == +cbor_ai_t::_indef) {
+                MOLD_TRY(push({0, mt, true}));
+            } else if (val == 0) {
+                MOLD_TRY(complete_item());
+            } else {
+                MOLD_TRY(push({val, mt, false}));
+            }
+            break;
+
+        case cbor_mt_t::map:
+            if (ai == +cbor_ai_t::_indef) {
+                MOLD_TRY(push({0, mt, true}));
+            } else if (val > std::numeric_limits<uint64_t>::max() / 2u) {
+                return error_t::array_size_mismatch;
+            } else if (val == 0) {
+                MOLD_TRY(complete_item());
+            } else {
+                MOLD_TRY(push({val * 2u, mt, false}));
+            }
+            break;
+
+        case cbor_mt_t::tag:
+            if (ai == +cbor_ai_t::_indef) {
+                return error_t::invalid_indef_mt;
+            }
+            continue;
+
+        case cbor_mt_t::simple:
+            if (ai == +cbor_ai_t::_indef) {
+                return error_t::invalid_break;
+            }
+            MOLD_TRY(complete_item());
+            break;
+
+        default:
+            return error_t::internal_logic_error;
         }
-        return error_t::ok;
-    
-    default:
-        return error_t::internal_logic_error;
+
+        if (top == 0) {
+            return error_t::ok;
+        }
     }
 }
 
 }
 
 #endif
-

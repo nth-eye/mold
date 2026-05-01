@@ -85,9 +85,9 @@ struct spec_t<string_t<N>> {
         return error_t::ok;
     }
 
-    static void emit(const string_t<N>& in, const io_sink_t& sink)
+    static error_t emit(const string_t<N>& in, const io_sink_t& sink)
     {
-        sink.write_string(std::string_view(in));
+        return sink.write_string(std::string_view(in));
     }
 };
 

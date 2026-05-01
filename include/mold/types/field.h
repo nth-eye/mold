@@ -219,10 +219,10 @@ struct spec_t<field_t<Key, T>> {
         spec_t<T>::read(out.value, val);
     }
 
-    static void emit(const field_t<Key, T>& in, const io_sink_t& sink)
+    static error_t emit(const field_t<Key, T>& in, const io_sink_t& sink)
         requires has_spec_emit<T>
     {
-        spec_t<T>::emit(in.value, sink);
+        return error_t(reinterpret_cast<uintptr_t>(spec_invoke_emit(in.value, sink)));
     }
 
     static void* prepare(field_t<Key, T>& out, size_t slot_idx)

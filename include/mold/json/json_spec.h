@@ -28,6 +28,8 @@ inline constexpr io_value_t::vtable_t json_value_vtable = {
     [](const void* p) { return static_cast<const json_primitive_t*>(p)->boolean(); },
     [](const void* p) { return static_cast<const json_primitive_t*>(p)->integer(); },
     [](const void* p) { return static_cast<const json_primitive_t*>(p)->uinteger(); },
+    [](const void* p) { return static_cast<const json_primitive_t*>(p)->negative_integer(); },
+    [](const void* p) { return static_cast<const json_primitive_t*>(p)->unsigned_integer(); },
     [](const void* p) { return static_cast<const json_primitive_t*>(p)->number(); },
     [](const void* p) { return static_cast<const json_primitive_t*>(p)->string(); },
 };
@@ -38,19 +40,19 @@ inline constexpr io_value_t::vtable_t json_value_vtable = {
  */
 inline constexpr io_sink_t::vtable_t json_sink_vtable = {
     [](const void* p, bool v) {
-        static_cast<const json_sink_t*>(p)->write_literal(v ? "true" : "false");
+        return static_cast<const json_sink_t*>(p)->write_literal(v ? "true" : "false");
     },
     [](const void* p, int64_t v) {
-        static_cast<const json_sink_t*>(p)->write_fmt_lld(static_cast<long long>(v));
+        return static_cast<const json_sink_t*>(p)->write_fmt_lld(static_cast<long long>(v));
     },
     [](const void* p, uint64_t v) {
-        static_cast<const json_sink_t*>(p)->write_fmt_llu(static_cast<unsigned long long>(v));
+        return static_cast<const json_sink_t*>(p)->write_fmt_llu(static_cast<unsigned long long>(v));
     },
     [](const void* p, double v) {
-        static_cast<const json_sink_t*>(p)->write_fmt_g(v);
+        return static_cast<const json_sink_t*>(p)->write_fmt_g(v);
     },
     [](const void* p, std::string_view v) {
-        static_cast<const json_sink_t*>(p)->write_escaped_string(v);
+        return static_cast<const json_sink_t*>(p)->write_escaped_string(v);
     },
 };
 
@@ -98,6 +100,18 @@ inline void* spec_invoke_json_read(T& obj, const json_primitive_t& val)
     }
 }
 
+template<class T>
+inline void* spec_invoke_json_emit(const T& obj, const json_sink_t& sink)
+{
+    if constexpr (requires { { spec_t<T>::json_emit(obj, sink) } -> std::convertible_to<error_t>; }) {
+        error_t e = spec_t<T>::json_emit(obj, sink);
+        return e == error_t::ok ? nullptr : reinterpret_cast<void*>(static_cast<uintptr_t>(e));
+    } else {
+        spec_t<T>::json_emit(obj, sink);
+        return nullptr;
+    }
+}
+
 /**
  * @brief Auto-generated JSON handler from `spec_t<T>`.
  *
@@ -135,14 +149,12 @@ private:
         case io_type_t::emit_or_next:
             if constexpr (has_spec_json_emit<T>) {
                 MOLD_ASSERT(data.io_sink);
-                spec_t<T>::json_emit(
+                return spec_invoke_json_emit(
                     *static_cast<const T*>(data.cptr),
                     *static_cast<const json_sink_t*>(data.io_sink->impl));
-                return nullptr;
             } else if constexpr (has_spec_emit<T>) {
                 MOLD_ASSERT(data.io_sink);
-                spec_t<T>::emit(*static_cast<const T*>(data.cptr), *data.io_sink);
-                return nullptr;
+                return spec_invoke_emit(*static_cast<const T*>(data.cptr), *data.io_sink);
             } else if constexpr (has_spec_next<T>) {
                 return spec_t<T>::next(*static_cast<const T*>(data.cptr), data.previous_element);
             }

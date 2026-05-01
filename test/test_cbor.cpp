@@ -386,3 +386,89 @@ TEST_CASE("CBOR cbor_from_fields composes into indefinite map")
     CHECK(mold::cbor_skip_value(ptr, end) == mold::error_t::ok);
     CHECK(ptr == end);
 }
+
+struct cbor_i64_struct_t {
+    int64_t val;
+};
+
+struct cbor_optional_int_t {
+    std::optional<int> val;
+};
+
+struct cbor_emit_int_t {
+    int value;
+};
+
+struct cbor_partial_t {
+    int x;
+};
+
+TEST_CASE("CBOR rejects uint64 values that do not fit signed targets")
+{
+    const uint8_t bytes[] = {
+        0xa1, 0x63, 'v', 'a', 'l',
+        0x1b, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    };
+    std::span<const uint8_t> input = bytes;
+    cbor_i64_struct_t instance = {};
+    CHECK(mold::cbor_to(instance, input) == mold::error_t::handler_failure);
+}
+
+TEST_CASE("CBOR does not decode unsupported simple values as null")
+{
+    const uint8_t bytes[] = {
+        0xa1, 0x63, 'v', 'a', 'l',
+        0xe0
+    };
+    std::span<const uint8_t> input = bytes;
+    cbor_optional_int_t instance = {};
+    CHECK(mold::cbor_to(instance, input) == mold::error_t::invalid_simple);
+}
+
+TEST_CASE("CBOR validates skipped unexpected values")
+{
+    const uint8_t bytes[] = {
+        0xa2,
+        0x61, 'x', 0x01,
+        0x65, 'e', 'x', 't', 'r', 'a',
+        0xbf, 0x61, 'a', 0xff
+    };
+    std::span<const uint8_t> input = bytes;
+    cbor_partial_t instance = {};
+    CHECK(mold::cbor_to(instance, input, true) == mold::error_t::invalid_break);
+}
+
+TEST_CASE("CBOR rejects invalid indefinite additional info")
+{
+    {
+        const uint8_t bytes[] = {0x1f};
+        mold::cbor_ptr_t ptr = bytes;
+        mold::cbor_ptr_t end = bytes + sizeof(bytes);
+        CHECK(mold::cbor_skip_value(ptr, end) == mold::error_t::invalid_indef_mt);
+    }
+    {
+        const uint8_t bytes[] = {0xdf, 0x01};
+        mold::cbor_ptr_t ptr = bytes;
+        mold::cbor_ptr_t end = bytes + sizeof(bytes);
+        CHECK(mold::cbor_skip_value(ptr, end) == mold::error_t::invalid_indef_mt);
+    }
+}
+
+TEST_CASE("CBOR propagates primitive emit sink failures")
+{
+    struct fail_once_t {
+        size_t count = 0;
+        size_t fail_at = 7;
+    } state;
+
+    cbor_emit_int_t instance = {.value = 123456789};
+    auto err = mold::cbor_from(instance, [](uint8_t, void* ctx) {
+        auto* s = static_cast<fail_once_t*>(ctx);
+        if (s->count++ == s->fail_at) {
+            return false;
+        }
+        return true;
+    }, &state);
+
+    CHECK(err == mold::error_t::unexpected_eof);
+}

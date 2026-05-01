@@ -140,6 +140,26 @@ inline void* spec_invoke_read(T& obj, const io_value_t& val)
 }
 
 /**
+ * @brief Call `spec_t<T>::emit` and normalise the return to `void*`.
+ *
+ * @tparam T Type being encoded
+ * @param obj Source object
+ * @param sink Output sink
+ * @return `nullptr` on success, or `error_t` cast to `void*` on failure.
+ */
+template<class T>
+inline void* spec_invoke_emit(const T& obj, const io_sink_t& sink)
+{
+    if constexpr (requires { { spec_t<T>::emit(obj, sink) } -> std::convertible_to<error_t>; }) {
+        error_t e = spec_t<T>::emit(obj, sink);
+        return e == error_t::ok ? nullptr : reinterpret_cast<void*>(static_cast<uintptr_t>(e));
+    } else {
+        spec_t<T>::emit(obj, sink);
+        return nullptr;
+    }
+}
+
+/**
  * @brief Shared handler for types using only generic read/emit/prepare/next/nullable callbacks.
  *
  * Both `json_spec_t` and `cbor_spec_t` delegate to the same `handler_fn` for types
@@ -171,8 +191,7 @@ private:
         case io_type_t::emit_or_next:
             if constexpr (has_spec_emit<T>) {
                 MOLD_ASSERT(data.io_sink);
-                spec_t<T>::emit(*static_cast<const T*>(data.cptr), *data.io_sink);
-                return nullptr;
+                return spec_invoke_emit(*static_cast<const T*>(data.cptr), *data.io_sink);
             } else if constexpr (has_spec_next<T>) {
                 return spec_t<T>::next(*static_cast<const T*>(data.cptr), data.previous_element);
             }

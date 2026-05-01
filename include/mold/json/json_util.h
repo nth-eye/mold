@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <cstring>
 #include <cassert>
+#include <limits>
+#include <array>
 #include "mold/util/error.h"
 #include "mold/util/enum.h"
 
@@ -78,11 +80,13 @@ constexpr auto json_type_str(json_type_t type)
 struct json_primitive_t {
     constexpr json_primitive_t() : type_{json_type_t::null} {}
     constexpr json_primitive_t(is_boolean auto val) : boolean_{val}, type_{json_type_t::boolean} {}
-    constexpr json_primitive_t(is_integer auto val) : integer_{val}, type_{json_type_t::integer} {}
+    constexpr json_primitive_t(is_signed auto val) : integer_{int64_t(val)}, type_{json_type_t::integer}, unsigned_integer_{false} {}
+    constexpr json_primitive_t(is_unsigned auto val) : uinteger_{uint64_t(val)}, type_{json_type_t::integer}, unsigned_integer_{true} {}
     constexpr json_primitive_t(is_floating auto val) : floating_{val}, type_{json_type_t::floating} {}
     constexpr json_primitive_t(is_string auto val) : string_{val}, type_{json_type_t::string} {}
     constexpr bool operator==(is_boolean auto val) const    { return is(json_type_t::boolean) && boolean_ == val; }
-    constexpr bool operator==(is_integer auto val) const    { return is(json_type_t::integer) && integer_ == val; }
+    constexpr bool operator==(is_signed auto val) const     { return is(json_type_t::integer) && !unsigned_integer_ && integer_ == val; }
+    constexpr bool operator==(is_unsigned auto val) const   { return is(json_type_t::integer) && unsigned_integer_ && uinteger_ == val; }
     constexpr bool operator==(is_floating auto val) const   { return is(json_type_t::floating) && floating_ == val; }
     constexpr bool operator==(is_string auto val) const     { return is(json_type_t::string) && string_ == val; }
 #define MOLD_JSON_GET(t, v, d) MOLD_ASSERT(is(t)); return v;
@@ -90,20 +94,24 @@ struct json_primitive_t {
     constexpr bool null() const             { return type_ == json_type_t::null; }
     constexpr auto type() const             { return type_; }
     constexpr auto boolean() const          { MOLD_JSON_GET(json_type_t::boolean, boolean_, false); }
-    constexpr auto integer() const          { MOLD_JSON_GET(json_type_t::integer, integer_, int64_t(0)); }
-    constexpr auto uinteger() const         { MOLD_JSON_GET(json_type_t::integer, uint64_t(integer_), uint64_t(0)); }
+    constexpr auto integer() const          { MOLD_ASSERT(is(json_type_t::integer)); return unsigned_integer_ ? int64_t(uinteger_) : integer_; }
+    constexpr auto uinteger() const         { MOLD_ASSERT(is(json_type_t::integer)); return unsigned_integer_ ? uinteger_ : uint64_t(integer_); }
+    constexpr auto negative_integer() const { return is(json_type_t::integer) && !unsigned_integer_ && integer_ < 0; }
+    constexpr auto unsigned_integer() const { return is(json_type_t::integer) && unsigned_integer_; }
     constexpr auto floating() const         { MOLD_JSON_GET(json_type_t::floating, floating_, NAN); }
     constexpr auto string() const           { MOLD_JSON_GET(json_type_t::string, string_, std::string_view{}); }
-    constexpr auto number() const           { return is(json_type_t::integer) ? double(integer_) : floating(); }
+    constexpr auto number() const           { return is(json_type_t::integer) ? (unsigned_integer_ ? double(uinteger_) : double(integer_)) : floating(); }
 #undef MOLD_JSON_GET
 private:
     union {
         bool boolean_;
         int64_t integer_;
+        uint64_t uinteger_;
         double floating_;
         std::string_view string_;
     };
     json_type_t type_;
+    bool unsigned_integer_ = false;
 };
 
 /**
@@ -182,6 +190,9 @@ constexpr json_result_t json_parse_string(json_ptr_t ptr, json_ptr_t end)
         if (*ptr == '\"') {
             return {ptr + 1, error_t::ok, std::string_view{head, ptr}};
         }
+        if (uint8_t(*ptr) < 0x20) {
+            return {ptr, error_t::invalid_escape};
+        }
         if (*ptr++ == '\\') {
             if (ptr >= end) { 
                 return {ptr, error_t::unexpected_eof}; // unfinished escape sequence
@@ -231,51 +242,99 @@ constexpr json_result_t json_parse_number(json_ptr_t ptr, json_ptr_t end)
         return {ptr, error_t::unexpected_eof};
     }
     uint64_t integer_part = 0;
-    int64_t decimal_part = 0;
+    uint64_t decimal_part = 0;
     bool negative = false;
-    int dot = 0;
-    int exp = 0;
+    uint32_t dot = 0;
+    uint32_t exp = 0;
     bool is_floating = false;
-    bool is_exponent = false;
     bool exp_negative = false;
+    bool exp_seen = false;
+    bool exp_digit = false;
 
     if (*ptr == '-') {
         ++ptr;
         negative = true;
-    }
-    while (ptr < end) {
-        if (*ptr >= '0' && *ptr <= '9') {
-            if (is_exponent) {
-                exp = exp * 10 + (*ptr - '0');
-            } else if (is_floating) {
-                ++dot;
-                decimal_part = decimal_part * 10 + (*ptr - '0');
-            } else {
-                integer_part = integer_part * 10 + (*ptr - '0');
-            }
-        } else if ('.' == *ptr && !is_floating && !is_exponent) {
-            is_floating = true;
-        } else if ('e' == (*ptr | 0x20) && !is_exponent) {
-            is_exponent = true;
-            if (++ptr < end && (*ptr == '+' || *ptr == '-')) {
-                exp_negative = (*ptr == '-');
-                ++ptr;
-            }
-            continue;
-        } else {
-            if (is_floating || is_exponent) {
-                double floating_val = double(integer_part) + double(decimal_part) / std::pow(10, dot);
-                if (is_exponent) {
-                    floating_val *= std::pow(10, exp_negative ? -exp : exp);
-                }
-                return {ptr, error_t::ok, floating_val * (negative ? -1.0 : 1.0)};
-            } else {
-                return {ptr, error_t::ok, negative ? -int64_t(integer_part) : int64_t(integer_part)};
-            }
+        if (ptr >= end) {
+            return {ptr, error_t::unexpected_eof};
         }
-        ++ptr;
     }
-    return {ptr, error_t::unexpected_eof};
+
+    if (*ptr < '0' || *ptr > '9') {
+        return {ptr, error_t::invalid_literal};
+    }
+
+    const uint64_t int_limit = negative
+        ? uint64_t(std::numeric_limits<int64_t>::max()) + 1u
+        : std::numeric_limits<uint64_t>::max();
+
+    if (*ptr == '0') {
+        ++ptr;
+        if (ptr < end && *ptr >= '0' && *ptr <= '9') {
+            return {ptr, error_t::invalid_literal};
+        }
+    } else {
+        while (ptr < end && *ptr >= '0' && *ptr <= '9') {
+            uint8_t digit = uint8_t(*ptr - '0');
+            if (integer_part > (int_limit - digit) / 10u) {
+                return {ptr, error_t::invalid_literal};
+            }
+            integer_part = integer_part * 10u + digit;
+            ++ptr;
+        }
+    }
+
+    if (ptr < end && *ptr == '.') {
+        is_floating = true;
+        ++ptr;
+        if (ptr >= end || *ptr < '0' || *ptr > '9') {
+            return {ptr, ptr >= end ? error_t::unexpected_eof : error_t::invalid_literal};
+        }
+        while (ptr < end && *ptr >= '0' && *ptr <= '9') {
+            if (dot < 19) {
+                decimal_part = decimal_part * 10u + uint8_t(*ptr - '0');
+                ++dot;
+            }
+            ++ptr;
+        }
+    }
+
+    if (ptr < end && (*ptr == 'e' || *ptr == 'E')) {
+        exp_seen = true;
+        ++ptr;
+        if (ptr < end && (*ptr == '+' || *ptr == '-')) {
+            exp_negative = (*ptr == '-');
+            ++ptr;
+        }
+        while (ptr < end && *ptr >= '0' && *ptr <= '9') {
+            exp_digit = true;
+            if (exp < 10000) {
+                exp = exp * 10u + uint8_t(*ptr - '0');
+            }
+            ++ptr;
+        }
+        if (!exp_digit) {
+            return {ptr, ptr >= end ? error_t::unexpected_eof : error_t::invalid_literal};
+        }
+    }
+
+    if (is_floating || exp_seen) {
+        double floating_val = double(integer_part) + double(decimal_part) / std::pow(10, dot);
+        if (exp_seen) {
+            floating_val *= std::pow(10, exp_negative ? -double(exp) : double(exp));
+        }
+        return {ptr, error_t::ok, floating_val * (negative ? -1.0 : 1.0)};
+    }
+
+    if (negative) {
+        if (integer_part == uint64_t(std::numeric_limits<int64_t>::max()) + 1u) {
+            return {ptr, error_t::ok, std::numeric_limits<int64_t>::min()};
+        }
+        return {ptr, error_t::ok, -int64_t(integer_part)};
+    }
+    if (integer_part > uint64_t(std::numeric_limits<int64_t>::max())) {
+        return {ptr, error_t::ok, integer_part};
+    }
+    return {ptr, error_t::ok, int64_t(integer_part)};
 }
 
 /**
@@ -335,50 +394,150 @@ constexpr json_result_t json_parse_primitive(json_ptr_t ptr, json_ptr_t end)
  */
 constexpr error_t json_skip_value(json_ptr_t& ptr, json_ptr_t end) 
 {
+    enum class frame_t : uint8_t {
+        array_value_or_end,
+        array_comma_or_end,
+        object_key_or_end,
+        object_colon,
+        object_value,
+        object_comma_or_end,
+    };
+    constexpr size_t max_depth = 64;
+    std::array<frame_t, max_depth> stack = {};
+    size_t top = 0;
+
+    auto push = [&](frame_t f) -> error_t {
+        if (top >= stack.size()) {
+            return error_t::array_size_mismatch;
+        }
+        stack[top++] = f;
+        return error_t::ok;
+    };
+
+    auto value_done = [&]() -> error_t {
+        if (top == 0) {
+            return error_t::ok;
+        }
+        switch (stack[top - 1])
+        {
+        case frame_t::array_value_or_end:
+            stack[top - 1] = frame_t::array_comma_or_end;
+            return error_t::ok;
+        case frame_t::object_value:
+            stack[top - 1] = frame_t::object_comma_or_end;
+            return error_t::ok;
+        default:
+            return error_t::internal_logic_error;
+        }
+    };
+
     ptr = json_parse_space(ptr, end);
 
     if (ptr >= end) {
         return error_t::unexpected_eof; // EOF before value
     }
-    // Handle primitives/strings directly (no nesting)
-    if (*ptr != '{' && *ptr != '[') {
+
+    for (;;) {
+        ptr = json_parse_space(ptr, end);
+        if (ptr >= end) {
+            return error_t::unexpected_eof;
+        }
+
+        if (top > 0) {
+            switch (stack[top - 1])
+            {
+            case frame_t::array_comma_or_end:
+                if (*ptr == ']') {
+                    ++ptr;
+                    --top;
+                    MOLD_TRY(value_done());
+                    if (top == 0) {
+                        return error_t::ok;
+                    }
+                    continue;
+                }
+                if (*ptr++ != ',') {
+                    return error_t::type_mismatch_structure;
+                }
+                stack[top - 1] = frame_t::array_value_or_end;
+                continue;
+            case frame_t::object_colon:
+                if (*ptr++ != ':') {
+                    return error_t::parse_error_key;
+                }
+                stack[top - 1] = frame_t::object_value;
+                continue;
+            case frame_t::object_comma_or_end:
+                if (*ptr == '}') {
+                    ++ptr;
+                    --top;
+                    MOLD_TRY(value_done());
+                    if (top == 0) {
+                        return error_t::ok;
+                    }
+                    continue;
+                }
+                if (*ptr++ != ',') {
+                    return error_t::type_mismatch_structure;
+                }
+                stack[top - 1] = frame_t::object_key_or_end;
+                continue;
+            case frame_t::object_key_or_end:
+                if (*ptr == '}') {
+                    ++ptr;
+                    --top;
+                    MOLD_TRY(value_done());
+                    if (top == 0) {
+                        return error_t::ok;
+                    }
+                    continue;
+                }
+                if (*ptr != '"') {
+                    return error_t::parse_error_key;
+                }
+                {
+                    json_result_t key = json_parse_string(ptr + 1, end);
+                    if (key.err() != error_t::ok) {
+                        ptr = key.end();
+                        return key.err();
+                    }
+                    ptr = key.end();
+                    stack[top - 1] = frame_t::object_colon;
+                }
+                continue;
+            default:
+                break;
+            }
+        }
+
+        if (*ptr == '{') {
+            ptr++;
+            MOLD_TRY(push(frame_t::object_key_or_end));
+            continue;
+        }
+        if (*ptr == '[') {
+            ptr++;
+            MOLD_TRY(push(frame_t::array_value_or_end));
+            continue;
+        }
+        if (top > 0 && stack[top - 1] == frame_t::array_value_or_end && *ptr == ']') {
+            ++ptr;
+            --top;
+            MOLD_TRY(value_done());
+            if (top == 0) {
+                return error_t::ok;
+            }
+            continue;
+        }
+
         json_result_t result = json_parse_primitive(ptr, end);
         ptr = result.end();
-        return result.err();
-    }
-    // Handle Objects and Arrays using nesting level counting
-    int nesting_level = 1;
-    ptr++; // Consume the opening '{' or '['
-
-    while (nesting_level > 0 && ptr < end) {
-
-        ptr = json_parse_space(ptr, end);
-
-        if (ptr >= end) {
-            return error_t::unexpected_eof; // Unterminated structure (EOF while nested)
-        }
-        if (*ptr == '{' || *ptr == '[') { // Check for object or array start
-            nesting_level++;
-            ptr++;
-        } else if (*ptr == '}' || *ptr == ']') { // Check for object or array end
-            nesting_level--;
-            ptr++;
-        } else if (*ptr == '"') { // String value needs careful skipping
-            json_result_t str_res = json_parse_string(ptr + 1, end);
-            if (str_res.err() != error_t::ok) {
-                ptr = str_res.end();
-                return str_res.err(); // Unterminated or invalid string within structure
-            }
-            ptr = str_res.end(); // Advance pointer past the entire string
-        } else { 
-            // Other characters (comma, colon, primitives within structure)
-            // These don't affect the nesting level tracking, just consume them.
-            ptr++; 
+        MOLD_TRY(result.err());
+        MOLD_TRY(value_done());
+        if (top == 0) {
+            return error_t::ok;
         }
     }
-    // If the loop finished, success means the nesting level returned to 0.
-    // If loop exited due to ptr >= end while nesting_level > 0, this returns false.
-    return nesting_level == 0 ? error_t::ok : error_t::unexpected_eof; 
 }
 
 }

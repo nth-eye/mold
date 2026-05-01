@@ -122,7 +122,10 @@ MOLD_NOINLINE inline error_t json_write_impl(const json_sink_t& w, const reflect
     MOLD_ASSERT(handler);
     // Primitives (numbers, strings, booleans)
     io_sink_t sink{&detail::json_sink_vtable, &w};
-    handler(io_type_t::emit_or_next, {.cptr = base, .io_sink = &sink});
+    auto err_ptr = handler(io_type_t::emit_or_next, {.cptr = base, .io_sink = &sink});
+    if (err_ptr) {
+        return error_t(reinterpret_cast<uintptr_t>(err_ptr));
+    }
     return error_t::ok;
 }
 

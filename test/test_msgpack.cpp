@@ -224,3 +224,54 @@ TEST_CASE("MessagePack msgpack_from_fields composes structs")
     CHECK(decoded.x == 42);
     CHECK(decoded.name == "hello");
 }
+
+struct msgpack_i64_struct_t {
+    int64_t val;
+};
+
+struct msgpack_emit_int_t {
+    int value;
+};
+
+TEST_CASE("MessagePack rejects uint64 values that do not fit signed targets")
+{
+    const uint8_t bytes[] = {
+        0x81, 0xa3, 'v', 'a', 'l',
+        0xcf, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    };
+    std::span<const uint8_t> input = bytes;
+    msgpack_i64_struct_t instance = {};
+    CHECK(mold::msgpack_to(instance, input) == mold::error_t::handler_failure);
+}
+
+TEST_CASE("MessagePack validates skipped unexpected values")
+{
+    const uint8_t bytes[] = {
+        0x82,
+        0xa1, 'x', 0x01,
+        0xa5, 'e', 'x', 't', 'r', 'a',
+        0x92, 0x01
+    };
+    std::span<const uint8_t> input = bytes;
+    msgpack_partial_t instance = {};
+    CHECK(mold::msgpack_to(instance, input, true) == mold::error_t::unexpected_eof);
+}
+
+TEST_CASE("MessagePack propagates primitive emit sink failures")
+{
+    struct fail_once_t {
+        size_t count = 0;
+        size_t fail_at = 7;
+    } state;
+
+    msgpack_emit_int_t instance = {.value = 123456789};
+    auto err = mold::msgpack_from(instance, [](uint8_t, void* ctx) {
+        auto* s = static_cast<fail_once_t*>(ctx);
+        if (s->count++ == s->fail_at) {
+            return false;
+        }
+        return true;
+    }, &state);
+
+    CHECK(err == mold::error_t::unexpected_eof);
+}

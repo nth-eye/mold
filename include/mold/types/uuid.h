@@ -68,7 +68,7 @@ struct spec_t<uuid_t> {
         return error_t::ok;
     }
 
-    static void json_emit(const uuid_t& in, const json_sink_t& sink)
+    static error_t json_emit(const uuid_t& in, const json_sink_t& sink)
     {
         char buf[37];
         int pos = 0;
@@ -80,7 +80,7 @@ struct spec_t<uuid_t> {
                 buf[pos++] = '-';
             }
         }
-        sink.write_escaped_string({buf, 36});
+        return sink.write_escaped_string({buf, 36});
     }
 
 #endif
@@ -95,9 +95,9 @@ struct spec_t<uuid_t> {
         return error_t::ok;
     }
 
-    static void cbor_emit(const uuid_t& in, const cbor_sink_t& sink)
+    static error_t cbor_emit(const uuid_t& in, const cbor_sink_t& sink)
     {
-        sink.write_data({in.bytes.data(), 16});
+        return sink.write_data({in.bytes.data(), 16});
     }
 
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
@@ -112,9 +112,9 @@ struct spec_t<uuid_t> {
         return error_t::ok;
     }
 
-    static void msgpack_emit(const uuid_t& in, const msgpack_sink_t& sink)
+    static error_t msgpack_emit(const uuid_t& in, const msgpack_sink_t& sink)
     {
-        sink.write_data({in.bytes.data(), 16});
+        return sink.write_data({in.bytes.data(), 16});
     }
 
 #endif

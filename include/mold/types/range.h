@@ -55,6 +55,9 @@ struct spec_t<irange_t<Min, Max>> {
 
     static error_t read(irange_t<Min, Max>& out, const io_value_t& val)
     {
+        if (val.unsigned_integer() && val.uinteger() > uint64_t(std::numeric_limits<int64_t>::max())) {
+            return error_t::handler_failure;
+        }
         int64_t v = val.integer();
         if (v < Min || v > Max) {
             MOLD_DEBUG_LOG("FAIL: Integer value %ld is out of range [%ld, %ld].", v, Min, Max);
@@ -64,12 +67,12 @@ struct spec_t<irange_t<Min, Max>> {
         return error_t::ok;
     }
 
-    static void emit(const irange_t<Min, Max>& in, const io_sink_t& sink)
+    static error_t emit(const irange_t<Min, Max>& in, const io_sink_t& sink)
     {
         if constexpr (std::is_signed_v<value_type>) {
-            sink.write_sint(int64_t(in));
+            return sink.write_sint(int64_t(in));
         } else {
-            sink.write_uint(uint64_t(in));
+            return sink.write_uint(uint64_t(in));
         }
     }
 };
@@ -122,9 +125,9 @@ struct spec_t<frange_t<Min, Max>> {
         return error_t::ok;
     }
 
-    static void emit(const frange_t<Min, Max>& in, const io_sink_t& sink)
+    static error_t emit(const frange_t<Min, Max>& in, const io_sink_t& sink)
     {
-        sink.write_float(double(in));
+        return sink.write_float(double(in));
     }
 };
 

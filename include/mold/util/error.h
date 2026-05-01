@@ -13,7 +13,7 @@
  *
  * @param expr Expression returning `error_t`
  */
-#define MOLD_TRY(expr) if (auto e = (expr); e != error_t::ok) { return e; }
+#define MOLD_TRY(expr) do { auto _mold_err = (expr); if (_mold_err != error_t::ok) { return _mold_err; } } while (0)
 
 namespace mold {
 
