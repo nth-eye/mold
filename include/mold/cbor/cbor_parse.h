@@ -217,9 +217,8 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
                 }
                 ptr = result.end();
                 if (f.base && refl->cbor_handler) {
-                    io_value_t val{&detail::cbor_value_vtable, &result};
                     auto err_ptr = refl->cbor_handler(io_type_t::prepare_value, {
-                        .mptr = f.base, .io_val = &val
+                        .mptr = f.base, .io_val = &result
                     });
                     if (err_ptr) {
                         return error_t(reinterpret_cast<uintptr_t>(err_ptr));

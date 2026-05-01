@@ -20,21 +20,6 @@ namespace mold {
 namespace detail {
 
 /**
- * @brief Vtable bridging `io_value_t` to `cbor_primitive_t` accessors.
- *
- */
-inline constexpr io_value_t::vtable_t cbor_value_vtable = {
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->null(); },
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->boolean(); },
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->integer(); },
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->uinteger(); },
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->negative_integer(); },
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->unsigned_integer(); },
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->number(); },
-    [](const void* p) { return static_cast<const cbor_primitive_t*>(p)->string(); },
-};
-
-/**
  * @brief Vtable bridging `io_sink_t` to `cbor_sink_t` writers.
  *
  */
@@ -131,9 +116,7 @@ private:
         case io_type_t::prepare_value:
             if constexpr (has_spec_cbor_read<T>) {
                 MOLD_ASSERT(data.io_val);
-                return spec_invoke_cbor_read(
-                    *static_cast<T*>(data.mptr),
-                    *static_cast<const cbor_primitive_t*>(data.io_val->impl));
+                return spec_invoke_cbor_read(*static_cast<T*>(data.mptr), *data.io_val);
             } else if constexpr (has_spec_read<T>) {
                 MOLD_ASSERT(data.io_val);
                 return spec_invoke_read(*static_cast<T*>(data.mptr), *data.io_val);

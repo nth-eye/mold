@@ -9,47 +9,19 @@
 #include <cstdint>
 #include <string_view>
 #include "mold/util/error.h"
+#include "mold/refl/primitive.h"
 
 namespace mold {
 
 /**
- * @brief Abstract accessor for a decoded primitive value.
+ * @brief Decoded primitive value passed to `spec_t<T>::read`.
  *
- * Stack-allocated 2-pointer wrapper created by the JSON/CBOR glue layer
- * and passed into `spec_t<T>::read`. Hides the format-specific primitive
- * type (`json_primitive_t` / `cbor_primitive_t`) behind a uniform interface.
- * The vtable pointer always refers to a constexpr static table, so there
- * is no heap allocation and the compiler can devirtualise calls under LTO.
+ * After Frame 2 this is `primitive_t` directly — the previous vtable shim
+ * existed only to type-erase three near-identical format-specific primitive
+ * types into a uniform interface, and the unified `primitive_t` makes that
+ * shim unnecessary.
  */
-struct io_value_t {
-
-    /**
-     * @brief Vtable for format-specific primitive accessors.
-     *
-     */
-    struct vtable_t {
-        bool             (*null    )(const void*);
-        bool             (*boolean )(const void*);
-        int64_t          (*integer )(const void*);
-        uint64_t         (*uinteger)(const void*);
-        bool             (*negative_integer)(const void*);
-        bool             (*unsigned_integer)(const void*);
-        double           (*number  )(const void*);
-        std::string_view (*string  )(const void*);
-    };
-
-    const vtable_t* vt;
-    const void*     impl;
-
-    bool             null()     const { return vt->null    (impl); }
-    bool             boolean()  const { return vt->boolean (impl); }
-    int64_t          integer()  const { return vt->integer (impl); }
-    uint64_t         uinteger() const { return vt->uinteger(impl); }
-    bool             negative_integer() const { return vt->negative_integer(impl); }
-    bool             unsigned_integer() const { return vt->unsigned_integer(impl); }
-    double           number()   const { return vt->number  (impl); }
-    std::string_view string()   const { return vt->string  (impl); }
-};
+using io_value_t = primitive_t;
 
 /**
  * @brief Abstract sink for emitting a primitive value.

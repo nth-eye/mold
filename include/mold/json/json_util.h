@@ -14,6 +14,7 @@
 #include <array>
 #include "mold/util/error.h"
 #include "mold/util/enum.h"
+#include "mold/refl/primitive.h"
 
 namespace mold {
 
@@ -72,64 +73,51 @@ constexpr auto json_type_str(json_type_t type)
 }
 
 /**
- * @brief Generic decoded JSON value for primitive types.
- * 
- * Number (integer or floating), boolean, string and null.
- * 
+ * @brief JSON primitive carrier — alias for the unified `primitive_t`.
+ *
+ * Frame 2 collapses the three `*_primitive_t` types into one. The alias is
+ * preserved so user-facing `spec_t<T>::json_read(T&, const json_primitive_t&)`
+ * signatures keep working.
  */
-struct json_primitive_t {
-    constexpr json_primitive_t() : type_{json_type_t::null} {}
-    constexpr json_primitive_t(is_boolean auto val) : boolean_{val}, type_{json_type_t::boolean} {}
-    constexpr json_primitive_t(is_signed auto val) : integer_{int64_t(val)}, type_{json_type_t::integer}, unsigned_integer_{false} {}
-    constexpr json_primitive_t(is_unsigned auto val) : uinteger_{uint64_t(val)}, type_{json_type_t::integer}, unsigned_integer_{true} {}
-    constexpr json_primitive_t(is_floating auto val) : floating_{val}, type_{json_type_t::floating} {}
-    constexpr json_primitive_t(is_string auto val) : string_{val}, type_{json_type_t::string} {}
-    constexpr bool operator==(is_boolean auto val) const    { return is(json_type_t::boolean) && boolean_ == val; }
-    constexpr bool operator==(is_signed auto val) const     { return is(json_type_t::integer) && !unsigned_integer_ && integer_ == val; }
-    constexpr bool operator==(is_unsigned auto val) const   { return is(json_type_t::integer) && unsigned_integer_ && uinteger_ == val; }
-    constexpr bool operator==(is_floating auto val) const   { return is(json_type_t::floating) && floating_ == val; }
-    constexpr bool operator==(is_string auto val) const     { return is(json_type_t::string) && string_ == val; }
-#define MOLD_JSON_GET(t, v, d) MOLD_ASSERT(is(t)); return v;
-    constexpr bool is(json_type_t t) const  { return type_ == t; }
-    constexpr bool null() const             { return type_ == json_type_t::null; }
-    constexpr auto type() const             { return type_; }
-    constexpr auto boolean() const          { MOLD_JSON_GET(json_type_t::boolean, boolean_, false); }
-    constexpr auto integer() const          { MOLD_ASSERT(is(json_type_t::integer)); return unsigned_integer_ ? int64_t(uinteger_) : integer_; }
-    constexpr auto uinteger() const         { MOLD_ASSERT(is(json_type_t::integer)); return unsigned_integer_ ? uinteger_ : uint64_t(integer_); }
-    constexpr auto negative_integer() const { return is(json_type_t::integer) && !unsigned_integer_ && integer_ < 0; }
-    constexpr auto unsigned_integer() const { return is(json_type_t::integer) && unsigned_integer_; }
-    constexpr auto floating() const         { MOLD_JSON_GET(json_type_t::floating, floating_, NAN); }
-    constexpr auto string() const           { MOLD_JSON_GET(json_type_t::string, string_, std::string_view{}); }
-    constexpr auto number() const           { return is(json_type_t::integer) ? (unsigned_integer_ ? double(uinteger_) : double(integer_)) : floating(); }
-#undef MOLD_JSON_GET
-private:
-    union {
-        bool boolean_;
-        int64_t integer_;
-        uint64_t uinteger_;
-        double floating_;
-        std::string_view string_;
-    };
-    json_type_t type_;
-    bool unsigned_integer_ = false;
-};
+using json_primitive_t = primitive_t;
+
+/**
+ * @brief Map a parsed `kind_t` to the JSON schema-side type bitmask bit.
+ *
+ * Both `integer` and `uinteger` runtime kinds map to `json_type_t::integer`.
+ */
+constexpr json_type_t kind_to_json_type(kind_t k)
+{
+    switch (k) {
+    case kind_t::null:     return json_type_t::null;
+    case kind_t::boolean:  return json_type_t::boolean;
+    case kind_t::integer:
+    case kind_t::uinteger: return json_type_t::integer;
+    case kind_t::floating: return json_type_t::floating;
+    case kind_t::string:   return json_type_t::string;
+    case kind_t::bytes:    break;  // JSON has no `bytes` wire form
+    }
+    return json_type_t{};
+}
 
 /**
  * @brief Result of JSON primitive parsing.
- * 
- * Additionally contains error code and pointer to next character after last processed character.
- * 
+ *
+ * Inherits the unified `primitive_t` and adds an error code + end pointer.
+ * Constructors stamp `format_t::json` into the embedded primitive.
  */
-struct json_result_t : json_primitive_t {
-    constexpr json_result_t() = default;
+struct json_result_t : primitive_t {
+    constexpr json_result_t() : primitive_t(format_t::json) {}
     constexpr json_result_t(json_ptr_t ptr, error_t err) :
-        json_primitive_t(), err_(err), ptr_(ptr) 
+        primitive_t(format_t::json), err_(err), ptr_(ptr)
     {}
-    constexpr json_result_t(json_ptr_t ptr, error_t err, auto&&... args) : 
-        json_primitive_t(std::forward<decltype(args)>(args)...), err_(err), ptr_(ptr) 
+    template<class... Args>
+    constexpr json_result_t(json_ptr_t ptr, error_t err, Args&&... args) :
+        primitive_t(format_t::json, std::forward<Args>(args)...), err_(err), ptr_(ptr)
     {}
     constexpr auto err() const { return err_; }
     constexpr auto end() const { return ptr_; }
+    constexpr auto type() const { return kind_to_json_type(kind()); }
 private:
     error_t err_ = error_t::ok;
     json_ptr_t ptr_ = nullptr;

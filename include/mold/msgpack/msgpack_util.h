@@ -14,6 +14,7 @@
 #include <array>
 #include "mold/util/error.h"
 #include "mold/util/common.h"
+#include "mold/refl/primitive.h"
 
 namespace mold {
 
@@ -92,60 +93,42 @@ constexpr T msgpack_getbe(msgpack_ptr_t p)
 }
 
 /**
- * @brief Generic decoded MessagePack primitive value.
- *
- * Number (integer or floating), boolean, string, bytes, and null.
+ * @brief MessagePack primitive carrier — alias for the unified `primitive_t`.
  */
-struct msgpack_primitive_t {
-    constexpr msgpack_primitive_t() : type_{msgpack_type_t::null} {}
-    constexpr msgpack_primitive_t(is_boolean auto val) : boolean_{val}, type_{msgpack_type_t::boolean} {}
-    constexpr msgpack_primitive_t(int64_t val) : integer_{val}, type_{msgpack_type_t::integer}, unsigned_integer_{false} {}
-    constexpr msgpack_primitive_t(uint64_t val) : uinteger_{val}, type_{msgpack_type_t::integer}, unsigned_integer_{true} {}
-    constexpr msgpack_primitive_t(is_floating auto val) : floating_{val}, type_{msgpack_type_t::floating} {}
-    constexpr msgpack_primitive_t(std::string_view val) : string_{val}, type_{msgpack_type_t::string} {}
-    constexpr msgpack_primitive_t(std::span<const uint8_t> val) : bytes_{val}, type_{msgpack_type_t::bytes} {}
-#define MOLD_MSGPACK_GET(t, v, d) MOLD_ASSERT(is(t)); return v;
-    constexpr bool is(msgpack_type_t t) const  { return type_ == t; }
-    constexpr bool null() const                { return type_ == msgpack_type_t::null; }
-    constexpr auto type() const                { return type_; }
-    constexpr auto boolean() const             { MOLD_MSGPACK_GET(msgpack_type_t::boolean, boolean_, false); }
-    constexpr auto integer() const             { MOLD_ASSERT(is(msgpack_type_t::integer)); return unsigned_integer_ ? int64_t(uinteger_) : integer_; }
-    constexpr auto uinteger() const            { MOLD_ASSERT(is(msgpack_type_t::integer)); return unsigned_integer_ ? uinteger_ : uint64_t(integer_); }
-    constexpr auto negative_integer() const    { return is(msgpack_type_t::integer) && !unsigned_integer_ && integer_ < 0; }
-    constexpr auto unsigned_integer() const    { return is(msgpack_type_t::integer) && unsigned_integer_; }
-    constexpr auto floating() const            { MOLD_MSGPACK_GET(msgpack_type_t::floating, floating_, 0.0); }
-    constexpr auto string() const              { MOLD_MSGPACK_GET(msgpack_type_t::string, string_, std::string_view{}); }
-    constexpr auto bytes() const               { MOLD_MSGPACK_GET(msgpack_type_t::bytes, bytes_, std::span<const uint8_t>{}); }
-    constexpr auto number() const              { return is(msgpack_type_t::integer) ? (unsigned_integer_ ? double(uinteger_) : double(integer_)) : floating(); }
-#undef MOLD_MSGPACK_GET
-private:
-    union {
-        bool boolean_;
-        int64_t integer_;
-        uint64_t uinteger_;
-        double floating_;
-        std::string_view string_;
-        std::span<const uint8_t> bytes_;
-    };
-    msgpack_type_t type_;
-    bool unsigned_integer_ = false;
-};
+using msgpack_primitive_t = primitive_t;
+
+/**
+ * @brief Map a parsed `kind_t` to the MessagePack schema-side type bitmask bit.
+ */
+constexpr msgpack_type_t kind_to_msgpack_type(kind_t k)
+{
+    switch (k) {
+    case kind_t::null:     return msgpack_type_t::null;
+    case kind_t::boolean:  return msgpack_type_t::boolean;
+    case kind_t::integer:
+    case kind_t::uinteger: return msgpack_type_t::integer;
+    case kind_t::floating: return msgpack_type_t::floating;
+    case kind_t::string:   return msgpack_type_t::string;
+    case kind_t::bytes:    return msgpack_type_t::bytes;
+    }
+    return msgpack_type_t{};
+}
 
 /**
  * @brief Result of MessagePack primitive parsing.
- *
- * Contains error code and pointer to next byte after last processed byte.
  */
-struct msgpack_result_t : msgpack_primitive_t {
-    constexpr msgpack_result_t() = default;
+struct msgpack_result_t : primitive_t {
+    constexpr msgpack_result_t() : primitive_t(format_t::msgpack) {}
     constexpr msgpack_result_t(msgpack_ptr_t ptr, error_t err) :
-        msgpack_primitive_t(), err_(err), ptr_(ptr)
+        primitive_t(format_t::msgpack), err_(err), ptr_(ptr)
     {}
-    constexpr msgpack_result_t(msgpack_ptr_t ptr, error_t err, auto&&... args) :
-        msgpack_primitive_t(std::forward<decltype(args)>(args)...), err_(err), ptr_(ptr)
+    template<class... Args>
+    constexpr msgpack_result_t(msgpack_ptr_t ptr, error_t err, Args&&... args) :
+        primitive_t(format_t::msgpack, std::forward<Args>(args)...), err_(err), ptr_(ptr)
     {}
     constexpr auto err() const { return err_; }
     constexpr auto end() const { return ptr_; }
+    constexpr auto type() const { return kind_to_msgpack_type(kind()); }
 private:
     error_t err_ = error_t::ok;
     msgpack_ptr_t ptr_ = nullptr;
