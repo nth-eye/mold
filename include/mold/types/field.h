@@ -3,13 +3,20 @@
 
 /**
  * @file
- * @brief Transparent wrapper associating a compile-time CBOR map key with a struct member.
+ * @brief Transparent wrapper associating a compile-time map key with a struct member.
+ *
+ * Format coverage of `field_t<Key, T>` (gated by
+ * `MOLD_REFLECTION_FIELD_KEYS`):
+ * - CBOR:        uses `Key` directly.
+ * - MessagePack: uses `Key` directly.
+ * - JSON:        always ignores `Key`; uses the reflected member name.
  */
 
 #include <type_traits>
 #include <bit>
 #include "mold/refl/spec.h"
 #include "mold/cbor/cbor_sink.h"
+#include "mold/msgpack/msgpack_sink.h"
 
 namespace mold {
 
@@ -147,6 +154,100 @@ struct cbor_key_storage_t {
 };
 
 /**
+ * @brief Encode a compile-time value as MessagePack into any byte-writer.
+ *
+ * MsgPack analogue of `cbor_encode_value`. Supports the same shape of compile-
+ * time keys: integers (positive fixint / int family), floating-point
+ * (float32/64), `std::array<char, N>` as a `str` (fixstr/str8/str16/str32),
+ * generic `std::array` as `array` (fixarray/array16/array32), and enums
+ * (recursed via the underlying integer).
+ *
+ * @tparam Val Compile-time value to encode.
+ * @tparam W   Byte-writer type with `constexpr error_t write_byte(uint8_t)`.
+ * @param  w   Target writer.
+ */
+template<auto Val, class W>
+constexpr void msgpack_encode_value(W& w)
+{
+    using K = std::remove_cvref_t<decltype(Val)>;
+    if constexpr (std::is_floating_point_v<K>) {
+        if constexpr (sizeof(K) <= 4) {
+            w.write_byte(0xca);
+            msgpack_write_be(w, std::bit_cast<uint32_t>(float(Val)), 4);
+        } else {
+            w.write_byte(0xcb);
+            msgpack_write_be(w, std::bit_cast<uint64_t>(double(Val)), 8);
+        }
+    } else if constexpr (is_char_array<K>) {
+        constexpr auto N = std::tuple_size_v<K>;
+        constexpr auto text_len = (N > 0 && Val[N - 1] == '\0') ? N - 1 : N;
+        if constexpr (text_len <= 31) {
+            w.write_byte(uint8_t(0xa0 | text_len));
+        } else if constexpr (text_len <= 0xff) {
+            w.write_byte(0xd9);
+            w.write_byte(uint8_t(text_len));
+        } else if constexpr (text_len <= 0xffff) {
+            w.write_byte(0xda);
+            msgpack_write_be(w, uint64_t(text_len), 2);
+        } else {
+            w.write_byte(0xdb);
+            msgpack_write_be(w, uint64_t(text_len), 4);
+        }
+        for (size_t i = 0; i < text_len; ++i) {
+            w.write_byte(static_cast<uint8_t>(Val[i]));
+        }
+    } else if constexpr (is_std_array<K>) {
+        constexpr auto N = std::tuple_size_v<K>;
+        if constexpr (N <= 15) {
+            w.write_byte(uint8_t(0x90 | N));
+        } else if constexpr (N <= 0xffff) {
+            w.write_byte(0xdc);
+            msgpack_write_be(w, uint64_t(N), 2);
+        } else {
+            w.write_byte(0xdd);
+            msgpack_write_be(w, uint64_t(N), 4);
+        }
+        [&]<size_t... I>(std::index_sequence<I...>) {
+            (msgpack_encode_value<Val[I]>(w), ...);
+        }(std::make_index_sequence<N>());
+    } else if constexpr (is_enumeration<K>) {
+        msgpack_encode_value<+Val>(w);
+    } else if constexpr (std::is_signed_v<K>) {
+        msgpack_write_sint(w, int64_t(Val));
+    } else {
+        msgpack_write_uint(w, uint64_t(Val));
+    }
+}
+
+/**
+ * @brief Static storage for the MessagePack-encoded key of a given compile-time value.
+ *
+ * Same two-pass constexpr pattern as `cbor_key_storage_t`.
+ *
+ * @tparam Key Compile-time key value
+ */
+template<auto Key>
+struct msgpack_key_storage_t {
+    static constexpr size_t len = [] {
+        struct counter_t {
+            size_t n = 0;
+            constexpr error_t write_byte(uint8_t) { ++n; return error_t::ok; }
+        } c;
+        msgpack_encode_value<Key>(c);
+        return c.n;
+    }();
+    static constexpr auto encoded = [] {
+        struct writer_t {
+            std::array<uint8_t, len> data{};
+            size_t pos = 0;
+            constexpr error_t write_byte(uint8_t b) { data[pos++] = b; return error_t::ok; }
+        } w;
+        msgpack_encode_value<Key>(w);
+        return w.data;
+    }();
+};
+
+/**
  * @brief Detect whether a type is a `field_t` specialization.
  *
  */
@@ -196,6 +297,26 @@ constexpr std::span<const uint8_t> extract_cbor_key()
 {
     if constexpr (is_field<T>) {
         constexpr auto& s = detail::cbor_key_storage_t<std::remove_cvref_t<T>::key>::encoded;
+        return {s.data(), s.size()};
+    } else {
+        return {};
+    }
+}
+
+/**
+ * @brief Extract pre-encoded MessagePack key bytes for a type.
+ *
+ * Returns a span over the MessagePack-encoded key for `field_t` types,
+ * or an empty span for non-field types.
+ *
+ * @tparam T Type to inspect (may or may not be a `field_t`)
+ * @return Span of MessagePack-encoded key bytes, or empty
+ */
+template<class T>
+constexpr std::span<const uint8_t> extract_msgpack_key()
+{
+    if constexpr (is_field<T>) {
+        constexpr auto& s = detail::msgpack_key_storage_t<std::remove_cvref_t<T>::key>::encoded;
         return {s.data(), s.size()};
     } else {
         return {};

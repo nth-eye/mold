@@ -285,9 +285,12 @@ struct reflection_t {
 #if (MOLD_REFLECTION_NAME_NEEDED)
     std::string_view name = {};                 ///< Member name for aggregates; element type name for arrays.
 #endif
+#if (MOLD_REFLECTION_FIELD_KEYS)
 #if (MOLD_REFLECTION_CBOR_ENABLED)
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
     std::span<const uint8_t> cbor_key;          ///< Pre-encoded CBOR key bytes (empty = use string name).
+#endif
+#if (MOLD_REFLECTION_MSGPACK_ENABLED)
+    std::span<const uint8_t> msgpack_key;       ///< Pre-encoded MessagePack key bytes (empty = use string name).
 #endif
 #endif
 #if (MOLD_REFLECTION_SIZE_ENABLED)
@@ -420,7 +423,7 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
     }
 #endif
 #if (MOLD_REFLECTION_CBOR_ENABLED)
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
+#if (MOLD_REFLECTION_FIELD_KEYS)
     info.cbor_key = extract_cbor_key<Field>();
 #endif
     if constexpr (is_homogenous_container<Field>) {
@@ -436,6 +439,9 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
     }
 #endif
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
+#if (MOLD_REFLECTION_FIELD_KEYS)
+    info.msgpack_key = extract_msgpack_key<Field>();
+#endif
     if constexpr (is_homogenous_container<Field>) {
         static_assert(
             msgpack_spec_t<Field>::expected == msgpack_type_t::array ||
@@ -486,9 +492,15 @@ private:
                     type_info_t<decay_field_t<decay_optional_t<std::tuple_element_t<I, tuple_type>>>>::members(),
                     member_info_t<T, I>::name(),
                     member_info_t<T, I>::offset())), ...);
-#if (MOLD_REFLECTION_CBOR_ENABLED && MOLD_REFLECTION_CBOR_FIELD_KEYS)
+#if (MOLD_REFLECTION_CBOR_ENABLED && MOLD_REFLECTION_FIELD_KEYS)
                 ((arr[I].cbor_key.empty() ? (void)(arr[I].cbor_key = [] {
                     constexpr auto& s = detail::cbor_key_storage_t<member_info_t<T, I>::name_array()>::encoded;
+                    return std::span{s.data(), s.size()};
+                }()) : (void)0), ...);
+#endif
+#if (MOLD_REFLECTION_MSGPACK_ENABLED && MOLD_REFLECTION_FIELD_KEYS)
+                ((arr[I].msgpack_key.empty() ? (void)(arr[I].msgpack_key = [] {
+                    constexpr auto& s = detail::msgpack_key_storage_t<member_info_t<T, I>::name_array()>::encoded;
                     return std::span{s.data(), s.size()};
                 }()) : (void)0), ...);
 #endif

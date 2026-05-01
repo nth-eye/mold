@@ -117,9 +117,19 @@ MOLD_NOINLINE inline error_t msgpack_write_fields_impl(const msgpack_sink_t& w, 
 {
     for (size_t i = 0; i < refl->members.size(); ++i) {
         const reflection_t& m = refl->members[i];
-        if (should_skip(m, base, &type_descriptor_t::msgpack_handler))
+        if (should_skip(m, base, &type_descriptor_t::msgpack_handler)) {
             continue;
-        MOLD_TRY(w.write_text(m.name));
+        }
+#if (MOLD_REFLECTION_FIELD_KEYS)
+        if (!m.msgpack_key.empty()) {
+            MOLD_TRY(w.write_bytes(m.msgpack_key));
+        } else
+#endif
+        {
+#if (MOLD_REFLECTION_NAME_NEEDED)
+            MOLD_TRY(w.write_text(m.name));
+#endif
+        }
         MOLD_TRY(msgpack_write_impl(w, &m, static_cast<const char*>(base) + m.offset));
     }
     return error_t::ok;

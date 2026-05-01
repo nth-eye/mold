@@ -62,7 +62,7 @@ struct outer_t {
     mold::nullable_t<std::string> nul_string_absent;
     mold::nullable_t<std::string> nul_string_present;
     // CBOR field_t keys (integer, negative, structural)
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
+#if (MOLD_REFLECTION_FIELD_KEYS)
     mold::field_t<1, int32_t> field_int_key;
     mold::field_t<-1, bool> field_neg_key;
     mold::field_t<99, std::string> field_string_val;
@@ -112,7 +112,7 @@ static outer_t make_instance()
     instance.opt_vector = std::vector<int>{10, 20, 30};
     instance.nul_int = 99;
     instance.nul_string_present = "Hello Nullable";
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
+#if (MOLD_REFLECTION_FIELD_KEYS)
     instance.field_int_key = -7;
     instance.field_neg_key = true;
     instance.field_string_val = {"keyed"};

@@ -114,7 +114,7 @@ TEST_CASE("CBOR float16 round-trips correctly")
 // field_t CBOR integer key tests
 // ---------------------------------------------------------------
 
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
+#if (MOLD_REFLECTION_FIELD_KEYS)
 
 struct cose_like_t {
     mold::field_t<1, int32_t> alg;

@@ -17,7 +17,7 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
     add_executable(exec_mold main.cpp)
     target_link_libraries(exec_mold PRIVATE mold)
     target_compile_features(exec_mold PRIVATE cxx_std_20)
-    target_compile_definitions(exec_mold PRIVATE MOLD_REFLECTION_CBOR_FIELD_KEYS=true)
+    target_compile_definitions(exec_mold PRIVATE MOLD_REFLECTION_FIELD_KEYS=true)
     target_compile_options(exec_mold PRIVATE
         "-Wall"
         "-Wextra"
@@ -36,7 +36,7 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
     target_include_directories(test_mold PRIVATE test)
     target_link_libraries(test_mold PRIVATE mold)
     target_compile_features(test_mold PRIVATE cxx_std_20)
-    target_compile_definitions(test_mold PRIVATE MOLD_REFLECTION_CBOR_FIELD_KEYS=true)
+    target_compile_definitions(test_mold PRIVATE MOLD_REFLECTION_FIELD_KEYS=true)
     target_compile_options(test_mold PRIVATE
         "-Wall"
         "-Wextra"

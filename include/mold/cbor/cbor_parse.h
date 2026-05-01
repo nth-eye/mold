@@ -237,7 +237,7 @@ MOLD_NOINLINE inline error_t cbor_parse_impl(
             }
             size_t idx = size_t(-1);
 
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
+#if (MOLD_REFLECTION_FIELD_KEYS)
             {
                 cbor_ptr_t key_start = ptr;
                 MOLD_TRY(cbor_skip_value(ptr, end));

@@ -268,18 +268,30 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
             if (ptr >= end) {
                 return error_t::unexpected_eof;
             }
-            // MessagePack map keys must be strings
-            msgpack_result_t key = msgpack_parse_primitive(ptr, end);
-            if (key.err() != error_t::ok) {
-                return key.err();
+            size_t idx = size_t(-1);
+#if (MOLD_REFLECTION_FIELD_KEYS)
+            {
+                msgpack_ptr_t key_start = ptr;
+                MOLD_TRY(msgpack_skip_value(ptr, end));
+                idx = stack.find_member_by_msgpack_key(f, {key_start, ptr});
             }
-            if (key.kind() != kind_t::string) {
-                return error_t::key_not_string;
+#elif (MOLD_REFLECTION_NAME_NEEDED)
+            {
+                // MessagePack map keys must be strings
+                msgpack_result_t key = msgpack_parse_primitive(ptr, end);
+                if (key.err() != error_t::ok) {
+                    return key.err();
+                }
+                if (key.kind() != kind_t::string) {
+                    return error_t::key_not_string;
+                }
+                std::string_view key_str = key.string();
+                ptr = key.end();
+                idx = stack.find_member(f, key_str);
             }
-            std::string_view key_str = key.string();
-            ptr = key.end();
-
-            size_t idx = stack.find_member(f, key_str);
+#else
+            return error_t::key_not_string;
+#endif
             if (idx == size_t(-2)) {
                 return error_t::duplicate_key;
             }

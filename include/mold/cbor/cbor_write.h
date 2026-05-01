@@ -119,7 +119,7 @@ MOLD_NOINLINE inline error_t cbor_write_fields_impl(const cbor_sink_t& w, const 
         const reflection_t& m = refl->members[i];
         if (should_skip(m, base, &type_descriptor_t::cbor_handler))
             continue;
-#if (MOLD_REFLECTION_CBOR_FIELD_KEYS)
+#if (MOLD_REFLECTION_FIELD_KEYS)
         if (!m.cbor_key.empty()) {
             MOLD_TRY(w.write_bytes(m.cbor_key));
         } else
