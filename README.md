@@ -256,7 +256,7 @@ mold::error_t mold::msgpack_pretty(std::span<const uint8_t> msgpack, int indent 
 | `mold::irange_t<Min, Max>` | number (range-checked)                   | integer (range-checked)        | integer (range-checked)        |
 | `mold::frange_t<Min, Max>` | number (range-checked)                   | float (range-checked)          | float (range-checked)          |
 | `mold::float16_t`          | number                                   | float16                        | float32                        |
-| `mold::field_t<Key, T>`    | uses member name (key ignored)           | uses `Key` as map key          | uses member name (key ignored) |
+| `mold::field_t<Key, T>`    | uses member name (key ignored)           | uses `Key` as map key          | uses `Key` as map key          |
 
 ## Usage examples
 
@@ -408,12 +408,18 @@ printf("online:             %s\n", object.online ? "true" : "false");
 printf("last_check_time:    %.*s\n", (int) object.last_check_time.size(), object.last_check_time.data());
 ```
 
-### CBOR non-string map keys
+### Non-string map keys (CBOR + MessagePack)
 
-CBOR maps support any data item as a key, not just strings. Use `mold::field_t<Key, T>` to
-assign a compile-time key to a struct member. `Key` can be an integer, float, or any C++20
-structural type (e.g. `std::array`). CBOR serialization emits `Key` as the raw CBOR-encoded
-map key; JSON and MessagePack ignore it and use the reflected member name as usual.
+Both CBOR and MessagePack support any data item as a map key, not just
+strings. Use `mold::field_t<Key, T>` to assign a compile-time key to a struct
+member. `Key` can be an integer, float, or any C++20 structural type
+(e.g. `std::array`). CBOR and MessagePack emit `Key` as the raw wire-encoded
+map key; JSON ignores it and uses the reflected member name (JSON requires
+string keys, so non-string `Key` values would break JSON ergonomics).
+
+This feature is gated by the `MOLD_REFLECTION_FIELD_KEYS` build flag (off by
+default). When the flag is on, every member's key — `field_t<>` or plain — is
+pre-encoded into the reflection schema and matched at parse time by raw bytes.
 
 ```cpp
 struct cose_header_t {
@@ -428,7 +434,11 @@ std::array<uint8_t, 64> buf{};
 std::span<uint8_t> out = buf;
 assert(mold::cbor_from(header, out) == mold::error_t::ok);
 
-// JSON round-trip: keys are member names "alg" and "kid"
+// MessagePack round-trip: same struct, also uses integers 1 and 4 as keys
+std::span<uint8_t> mp_out = buf;
+assert(mold::msgpack_from(header, mp_out) == mold::error_t::ok);
+
+// JSON round-trip: keys are always member names "alg" and "kid"
 std::string_view json_sv = R"({"alg": 42, "kid": "my-key"})";
 assert(mold::json_to(header, json_sv) == mold::error_t::ok);
 ```

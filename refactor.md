@@ -244,25 +244,34 @@ behaviour but tighten the result. None affects measurements meaningfully.
 | `597f1ec` | Rename `negative_integer()` → `is_negative()`, `unsigned_integer()` → `is_unsigned()`, `null()` → `is_null()`; tighten layout | Zero binary; symmetry with `is(kind_t)` |
 | `9933b2b` | Normalise `main.cpp` demo formatting; collapse `number()` ternary | Zero binary; fixes asymmetric headers and the suspect `double(bool)` ternary |
 | `f55b500` | Collapse `msgpack_demo_t` into `outer_t` + `make_instance()` | −44 lines in `main.cpp`; MsgPack demo now exercises the full struct |
+| `222e7ed` | Idea 3a — unify CBOR/MsgPack pretty-printers via shared helpers in `pretty_common.h` (function-pointer recurse callback) | −236 B binary; −37 source lines |
+| `cce2313` | Idea 3c.b — extend `field_t<>` keys to MessagePack; unify `MOLD_REFLECTION_FIELD_KEYS` flag | +1072 B binary __with flag on__; zero off; MsgPack `outer_t` wire shrinks 968 → 913 B per emit |
+| `(this commit)` | 3c.b follow-up: 10 MsgPack `field_t` test cases mirroring `test_cbor.cpp` | +10 cases / +46 assertions; tests now 148 / 709 |
 
 ## Ideas surfaced during the work
 
 Things that came up during the refactor that weren't on the original review
-list. Disposition unknown — flagging here for future consideration.
+list.
 
 - __`cbor_pretty_impl` and `msgpack_pretty_impl` are structural near-twins.__
-  Same nested array/map indentation, same `handle_array`/`handle_map` shape.
-  Could be unified the way Frame 2 unified the binary writers. Pretty-printing
-  isn't on any hot path so the win is purely source-line reduction (~150
-  lines). Low priority.
+  __Closed__ in `222e7ed` (commit listed above). New `pretty_common.h` carries
+  the shared helpers; per-impl files keep only the format-specific dispatch.
 
-- __`field_t<K, T>` semantic asymmetry across formats.__ With
-  `MOLD_REFLECTION_CBOR_FIELD_KEYS=true`, the same struct produces __different__
-  wire forms in CBOR (integer/structural keys) vs. JSON/MsgPack (string keys).
-  Currently a footnote in the per-table type list; could surprise a user
-  expecting cross-format equivalence. Two options: (a) document more loudly
-  in the README, (b) provide a way to use `field_t` keys uniformly across
-  formats. (a) preferred — option (b) breaks JSON's natural ergonomics.
+- __`field_t<K, T>` semantic asymmetry across formats.__ Originally posed as
+  two options: (a) document more loudly, (b) provide uniform keys across
+  formats. Resolution split:
+  - __MessagePack__ (b)-ish path landed in `cce2313`. With
+    `MOLD_REFLECTION_FIELD_KEYS=true`, MsgPack now emits/matches the
+    compile-time `Key` directly, mirroring CBOR's existing behaviour. The
+    flag was unified across both binary formats (no per-format split — there
+    was no realistic use case for asymmetric per-format choice).
+  - __JSON__ deliberately deferred. JSON requires string keys at the wire
+    level, so non-string `Key` values would need stringification. The
+    natural answer (`{1: ...}` → `{"1": ...}`) breaks JSON's debuggability
+    promise (readable field names) and structural keys (`std::array` etc.)
+    don't have a clean JSON encoding. Verdict: keep the asymmetry, document
+    it. Users who want compact keys should use CBOR or MsgPack — exactly
+    the formats `field_t<>` was designed for.
 
 - __Branch hygiene at merge time.__ Once `refactor/review-batch-1` lands on
   master, the five sibling branches (`p15-light`, `p15-heavy`, `frame-1`,

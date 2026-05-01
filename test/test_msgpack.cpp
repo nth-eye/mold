@@ -275,3 +275,178 @@ TEST_CASE("MessagePack propagates primitive emit sink failures")
 
     CHECK(err == mold::error_t::unexpected_eof);
 }
+
+// ---------------------------------------------------------------
+// field_t MessagePack key tests (mirrors the CBOR coverage in test_cbor.cpp)
+// ---------------------------------------------------------------
+
+#if (MOLD_REFLECTION_FIELD_KEYS)
+
+struct mp_cose_like_t {
+    mold::field_t<1, int32_t> alg;
+    mold::field_t<4, std::string> kid;
+};
+
+TEST_CASE("field_t MessagePack round-trip with integer keys")
+{
+    mp_cose_like_t instance = {.alg = -7, .kid = {"our-key"}};
+    mp_cose_like_t decoded = {};
+    REQUIRE(msgpack_roundtrip(instance, decoded) == mold::error_t::ok);
+    CHECK(decoded.alg.value == -7);
+    CHECK(decoded.kid.value == "our-key");
+}
+
+TEST_CASE("field_t MessagePack wire format uses integer keys")
+{
+    mp_cose_like_t instance = {.alg = -7, .kid = {"our-key"}};
+    uint8_t buf[128];
+    std::span<uint8_t> bytes = buf;
+    REQUIRE(mold::msgpack_from(instance, bytes) == mold::error_t::ok);
+
+    // fixmap of 2: 0x82
+    CHECK(bytes[0] == 0x82);
+    // Key 1 (positive fixint): 0x01
+    CHECK(bytes[1] == 0x01);
+    // Value -7 (negative fixint): int8_t(-7) cast to uint8 is 0xf9
+    CHECK(bytes[2] == uint8_t(int8_t(-7)));
+    // Key 4 (positive fixint): 0x04
+    CHECK(bytes[3] == 0x04);
+    // Value "our-key" — fixstr(7): 0xa7 then 7 chars
+    CHECK(bytes[4] == 0xa7);
+}
+
+struct mp_mixed_keys_t {
+    mold::field_t<1, bool> enabled;
+    std::string name;
+    mold::field_t<3, uint16_t> version;
+};
+
+TEST_CASE("field_t MessagePack mixed keys (integer + string)")
+{
+    mp_mixed_keys_t instance = {.enabled = true, .name = "test", .version = 42};
+    mp_mixed_keys_t decoded = {};
+    REQUIRE(msgpack_roundtrip(instance, decoded) == mold::error_t::ok);
+    CHECK(decoded.enabled.value == true);
+    CHECK(decoded.name == "test");
+    CHECK(decoded.version.value == 42);
+}
+
+TEST_CASE("field_t MessagePack wire format mixed keys")
+{
+    mp_mixed_keys_t instance = {.enabled = true, .name = "test", .version = 42};
+    uint8_t buf[128];
+    std::span<uint8_t> bytes = buf;
+    REQUIRE(mold::msgpack_from(instance, bytes) == mold::error_t::ok);
+
+    // fixmap of 3: 0x83
+    CHECK(bytes[0] == 0x83);
+    // Key 1 (positive fixint): 0x01
+    CHECK(bytes[1] == 0x01);
+    // Value true: 0xc3
+    CHECK(bytes[2] == 0xc3);
+    // Key "name" (fixstr len 4): 0xa4 then 'n','a','m','e'
+    CHECK(bytes[3] == 0xa4);
+    CHECK(bytes[4] == 'n');
+}
+
+struct mp_negative_key_t {
+    mold::field_t<-1, int32_t> val;
+};
+
+TEST_CASE("field_t MessagePack negative integer key")
+{
+    mp_negative_key_t instance = {.val = 100};
+    mp_negative_key_t decoded = {};
+    REQUIRE(msgpack_roundtrip(instance, decoded) == mold::error_t::ok);
+    CHECK(decoded.val.value == 100);
+}
+
+enum class msgpack_key_e : int16_t { alg = 1, kid = 4 };
+
+struct mp_enum_key_t {
+    mold::field_t<msgpack_key_e::alg, int32_t> alg;
+    mold::field_t<msgpack_key_e::kid, std::string> kid;
+};
+
+TEST_CASE("field_t MessagePack enum key")
+{
+    mp_enum_key_t instance = {.alg = -7, .kid = {"our-key"}};
+    mp_enum_key_t decoded = {};
+    REQUIRE(msgpack_roundtrip(instance, decoded) == mold::error_t::ok);
+    CHECK(decoded.alg.value == -7);
+    CHECK(decoded.kid.value == "our-key");
+}
+
+TEST_CASE("field_t JSON round-trip ignores MessagePack key, uses member names")
+{
+    mp_cose_like_t instance = {.alg = -7, .kid = {"our-key"}};
+    char buf[256];
+    std::span<char> text = buf;
+    REQUIRE(mold::json_from(instance, text, 0) == mold::error_t::ok);
+
+    std::string_view json_sv = {text.data(), text.size()};
+    // JSON uses member names "alg" and "kid", not integer keys.
+    CHECK(json_sv.find("\"alg\"") != std::string_view::npos);
+    CHECK(json_sv.find("\"kid\"") != std::string_view::npos);
+
+    mp_cose_like_t decoded = {};
+    std::string_view sv2 = {text.data(), text.size()};
+    REQUIRE(mold::json_to(decoded, sv2) == mold::error_t::ok);
+    CHECK(decoded.alg.value == -7);
+    CHECK(decoded.kid.value == "our-key");
+}
+
+struct mp_field_container_t {
+    mold::field_t<1, std::vector<int>> items;
+    mold::field_t<2, std::array<uint8_t, 3>> triple;
+};
+
+TEST_CASE("field_t MessagePack with container types")
+{
+    mp_field_container_t instance = {
+        .items = std::vector<int>{10, 20, 30},
+        .triple = {std::array<uint8_t, 3>{1, 2, 3}}
+    };
+    mp_field_container_t decoded = {};
+    REQUIRE(msgpack_roundtrip(instance, decoded) == mold::error_t::ok);
+    CHECK(decoded.items.value == instance.items.value);
+    CHECK(decoded.triple.value == instance.triple.value);
+}
+
+struct mp_array_key_t {
+    mold::field_t<std::array<int, 3>{1, 2, 3}, bool> flag;
+    mold::field_t<std::array<int, 2>{10, 20}, int32_t> val;
+};
+
+TEST_CASE("field_t MessagePack with std::array as map key")
+{
+    mp_array_key_t instance = {.flag = true, .val = 42};
+    mp_array_key_t decoded = {};
+    REQUIRE(msgpack_roundtrip(instance, decoded) == mold::error_t::ok);
+    CHECK(decoded.flag.value == true);
+    CHECK(decoded.val.value == 42);
+}
+
+TEST_CASE("field_t MessagePack wire format with array key")
+{
+    mp_array_key_t instance = {.flag = true, .val = 42};
+    uint8_t buf[128];
+    std::span<uint8_t> bytes = buf;
+    REQUIRE(mold::msgpack_from(instance, bytes) == mold::error_t::ok);
+
+    // fixmap of 2: 0x82
+    CHECK(bytes[0] == 0x82);
+    // Key [1,2,3] — fixarray(3): 0x93 then 0x01 0x02 0x03
+    CHECK(bytes[1] == 0x93);
+    CHECK(bytes[2] == 0x01);
+    CHECK(bytes[3] == 0x02);
+    CHECK(bytes[4] == 0x03);
+    // Value true: 0xc3
+    CHECK(bytes[5] == 0xc3);
+    // Key [10,20] — fixarray(2): 0x92 then 0x0a 0x14
+    CHECK(bytes[6] == 0x92);
+    CHECK(bytes[7] == 0x0a);
+    CHECK(bytes[8] == 0x14);
+}
+
+#endif // MOLD_REFLECTION_FIELD_KEYS
