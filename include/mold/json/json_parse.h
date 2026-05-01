@@ -22,8 +22,8 @@ struct json_policy_t {
     static constexpr type_t array_type  = json_type_t::array;
     static constexpr type_t null_type   = json_type_t::null;
     static bool type_has(type_t mask, type_t bit) { return json_type_has(mask, bit); }
-    static type_t get_type(const reflection_t& r) { return r.json_type; }
-    static io_handler_t get_handler(const reflection_t& r) { return r.json_handler; }
+    static type_t get_type(const reflection_t& r) { return r.desc ? r.desc->json_type : type_t{}; }
+    static io_handler_t get_handler(const reflection_t& r) { return r.desc ? r.desc->json_handler : nullptr; }
 };
 
 /**
@@ -91,7 +91,7 @@ MOLD_NOINLINE inline error_t json_parse_impl(
     if (ptr >= end) {
         return error_t::invalid_argument;
     }
-    if (!root || !json_type_has(root->json_type, json_type_t::object)) {
+    if (!root || !root->desc || !json_type_has(root->desc->json_type, json_type_t::object)) {
         return error_t::internal_logic_error;
     }
     if (!stack.push(root, base_ptr)) {
@@ -100,7 +100,7 @@ MOLD_NOINLINE inline error_t json_parse_impl(
     while (stack.top > 0) {
         parse_frame_t& f = stack.current();
         const auto* refl = f.refl;
-        const bool is_obj = json_type_has(refl->json_type, json_type_t::object);
+        const bool is_obj = json_type_has(refl->desc->json_type, json_type_t::object);
 
         if (f.post_item) {
             // --- Check completion or advance to next item ---
@@ -149,7 +149,7 @@ MOLD_NOINLINE inline error_t json_parse_impl(
                 return error_t::unexpected_eof;
             }
             if (*ptr == '{') {
-                if (!json_type_has(refl->json_type, json_type_t::object)) {
+                if (!json_type_has(refl->desc->json_type, json_type_t::object)) {
                     return error_t::type_mismatch_structure;
                 }
                 if (!stack.visit_nullable(f)) {
@@ -165,7 +165,7 @@ MOLD_NOINLINE inline error_t json_parse_impl(
                     continue;
                 }
             } else if (*ptr == '[') {
-                if (!json_type_has(refl->json_type, json_type_t::array)) {
+                if (!json_type_has(refl->desc->json_type, json_type_t::array)) {
                     return error_t::type_mismatch_structure;
                 }
                 ptr++;
@@ -193,16 +193,16 @@ MOLD_NOINLINE inline error_t json_parse_impl(
                     return result.err();
                 }
                 json_type_t actual = result.type();
-                bool match = json_type_has(refl->json_type, actual);
-                if (!match && actual == json_type_t::integer && json_type_has(refl->json_type, json_type_t::floating)) {
+                bool match = json_type_has(refl->desc->json_type, actual);
+                if (!match && actual == json_type_t::integer && json_type_has(refl->desc->json_type, json_type_t::floating)) {
                     match = true;
                 }
                 if (!match) {
                     return error_t::type_mismatch_primitive;
                 }
                 ptr = result.end();
-                if (f.base && refl->json_handler) {
-                    auto err_ptr = refl->json_handler(io_type_t::prepare_value, {
+                if (f.base && refl->desc->json_handler) {
+                    auto err_ptr = refl->desc->json_handler(io_type_t::prepare_value, {
                         .mptr = f.base, .io_val = &result
                     });
                     if (err_ptr) {
