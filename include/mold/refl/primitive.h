@@ -73,11 +73,7 @@ struct primitive_t {
     constexpr bool is_unsigned() const  { return is(kind_t::uinteger); }
     constexpr auto integer() const      { return is(kind_t::uinteger) ? int64_t(uinteger_) : integer_; }
     constexpr auto uinteger() const     { return is(kind_t::uinteger) ? uinteger_ : uint64_t(integer_); }
-    constexpr auto number() const
-    {
-        return double(is(kind_t::integer) ? integer_ :
-                      is(kind_t::uinteger) ? uinteger_ : floating_); 
-    }
+    constexpr auto number() const       { return is(kind_t::uinteger) ? uinteger_ : is(kind_t::integer) ? integer_ : floating_; }
     constexpr auto floating() const     { return floating_; }
     constexpr auto boolean() const      { return boolean_; }
     constexpr auto string() const       { return string_; }

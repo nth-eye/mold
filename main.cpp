@@ -148,7 +148,7 @@ int main()
     mold::error_t status;
 
 #if (MOLD_REFLECTION_JSON_ENABLED)
-    printf("=== JSON ROUND-TRIP ===\n");
+    printf("\n======== JSON ========\n");
     {
         static const char json_data[] = R"({
             "null_val": null,
@@ -193,68 +193,68 @@ int main()
 
         std::string_view json_sv = json_data;
         outer_t instance = {};
+
         status = mold::json_to(instance, json_sv);
         if (status != mold::error_t::ok) {
             printf("FAIL: json_to: %s\n", mold::error_str(status));
             return 1;
         }
-
         std::span<char> text_span = text_buf;
+        
         status = mold::json_from(instance, text_span, 0);
         if (status != mold::error_t::ok) {
             printf("FAIL: json_from: %s\n", mold::error_str(status));
             return 1;
         }
-        printf("json_from (%zu bytes):\n%.*s\n\n", text_span.size(), (int)text_span.size(), text_span.data());
+        printf("\njson_from OK (%zu bytes)\n", text_span.size());
+        printf("\n%.*s\n", (int) text_span.size(), text_span.data());
 
         outer_t roundtrip = {};
         std::string_view rt_sv = {text_span.data(), text_span.size()};
         status = mold::json_to(roundtrip, rt_sv, true);
-        printf("JSON round-trip: %s\n", status == mold::error_t::ok ? "OK" : "FAIL");
+        printf("\nJSON round-trip: %s\n", status == mold::error_t::ok ? "OK" : "FAIL");
     }
 #endif
 
 #if (MOLD_REFLECTION_CBOR_ENABLED)
-    printf("\n=== CBOR ROUND-TRIP ===\n");
+    printf("\n======== CBOR ========\n");
     {
         outer_t instance = make_instance();
-
         std::span<uint8_t> byte_span = byte_buf;
+
         status = mold::cbor_from(instance, byte_span);
         if (status != mold::error_t::ok) {
             printf("FAIL: cbor_from: %s\n", mold::error_str(status));
             return 1;
         }
-        printf("cbor_from: OK (%zu bytes)\n", byte_span.size());
-
-        std::span<char> text_span = text_buf;
-        mold::cbor_pretty(byte_span, text_span, 0);
-        printf("%.*s\n", (int)text_span.size(), text_span.data());
+        printf("\ncbor_from: OK (%zu bytes)\n\n", byte_span.size());
+        mold::cbor_pretty(byte_span, 0);
+        printf("\n");
 
         outer_t decoded = {};
         std::span<const uint8_t> cbor_in = {byte_span.data(), byte_span.size()};
+
         status = mold::cbor_to(decoded, cbor_in);
         if (status != mold::error_t::ok) {
             printf("FAIL: cbor_to: %s\n", mold::error_str(status));
             return 1;
         }
-
         std::span<uint8_t> byte_span2 = byte_buf;
+
         status = mold::cbor_from(decoded, byte_span2);
         if (status != mold::error_t::ok) {
             printf("FAIL: cbor_from (re-encode): %s\n", mold::error_str(status));
             return 1;
         }
-        printf("CBOR round-trip: %s (orig=%zu re-encoded=%zu)\n",
+        printf("\nCBOR round-trip: %s (orig=%zu re-encoded=%zu)\n",
             byte_span.size() == byte_span2.size() &&
-            memcmp(byte_span.data(), byte_span2.data(), byte_span.size()) == 0
-                ? "OK" : "MISMATCH",
+            memcmp(byte_span.data(), byte_span2.data(), byte_span.size()) == 0 ? "OK" : "MISMATCH",
             byte_span.size(), byte_span2.size());
     }
 #endif
 
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
-    printf("\n=== MSGPACK ROUND-TRIP ===\n");
+    printf("\n====== MSGPACK =======\n");
     {
         msgpack_demo_t instance = {};
         instance.bool_val = true;
@@ -280,39 +280,35 @@ int main()
         instance.nul_string_present = "Hello Nullable";
 
         std::span<uint8_t> byte_span = byte_buf;
+
         status = mold::msgpack_from(instance, byte_span);
         if (status != mold::error_t::ok) {
             printf("FAIL: msgpack_from: %s\n", mold::error_str(status));
             return 1;
         }
-        printf("msgpack_from: OK (%zu bytes)\n", byte_span.size());
-
-        // Pretty-print encoded MessagePack
-        printf("diagnostic: ");
+        printf("\nmsgpack_from: OK (%zu bytes)\n\n", byte_span.size());
         mold::msgpack_pretty(byte_span, 0);
         printf("\n");
 
         msgpack_demo_t decoded = {};
         std::span<const uint8_t> msgpack_in = {byte_span.data(), byte_span.size()};
+
         status = mold::msgpack_to(decoded, msgpack_in);
         if (status != mold::error_t::ok) {
             printf("FAIL: msgpack_to: %s\n", mold::error_str(status));
             return 1;
         }
-
-        // Re-encode and compare bytes
         std::span<uint8_t> byte_span2 = byte_buf;
+
         status = mold::msgpack_from(decoded, byte_span2);
         if (status != mold::error_t::ok) {
             printf("FAIL: msgpack_from (re-encode): %s\n", mold::error_str(status));
             return 1;
         }
-        printf("MessagePack round-trip: %s (orig=%zu re-encoded=%zu)\n",
+        printf("\nMessagePack round-trip: %s (orig=%zu re-encoded=%zu)\n",
             byte_span.size() == byte_span2.size() &&
-            memcmp(byte_span.data(), byte_span2.data(), byte_span.size()) == 0
-                ? "OK" : "MISMATCH",
+            memcmp(byte_span.data(), byte_span2.data(), byte_span.size()) == 0 ? "OK" : "MISMATCH",
             byte_span.size(), byte_span2.size());
     }
-
 #endif
 }
