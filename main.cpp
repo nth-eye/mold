@@ -70,26 +70,6 @@ struct outer_t {
 #endif
 };
 
-// MessagePack test structs (must be at file scope for reflection)
-struct msgpack_demo_t {
-    bool bool_val;
-    char char_val;
-    size_t size_val;
-    integer_nest_t integers;
-    std::string string_val;
-    std::array<uint16_t, 10> array_u16;
-    std::tuple<int, float, double> tuple_val;
-    std::vector<int> vector_int;
-    mold::vector_t<int, 8> static_vector;
-    std::optional<int> opt_int;
-    std::optional<std::string> opt_string_present;
-    std::optional<std::string> opt_string_absent;
-    mold::nullable_t<int> nul_int;
-    mold::nullable_t<std::string> nul_string_absent;
-    mold::nullable_t<std::string> nul_string_present;
-};
-
-
 static outer_t make_instance()
 {
     static uint8_t raw_bytes[] = { 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe };
@@ -256,29 +236,7 @@ int main()
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
     printf("\n====== MSGPACK =======\n");
     {
-        msgpack_demo_t instance = {};
-        instance.bool_val = true;
-        instance.char_val = 65;
-        instance.size_val = 123456789;
-        instance.integers.i8 = -128;
-        instance.integers.i16 = 32767;
-        instance.integers.i32 = 2147483647;
-        instance.integers.i64 = 9223372036854775807LL;
-        instance.integers.u8 = 255;
-        instance.integers.u16 = 65535;
-        instance.integers.u32 = 4294967295U;
-        instance.integers.u64 = 18446744073709551615ULL;
-        instance.integers.floats = {mold::float16_t(1.5), mold::float32_t(2.25), mold::float64_t(3.125), 4.5f, 5.75};
-        instance.string_val = "owned string";
-        instance.array_u16 = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-        instance.tuple_val = {42, 3.14f, 2.718};
-        instance.vector_int = {69, 70, 71, 100};
-        instance.static_vector = {42, 43, 44};
-        instance.opt_int = 42;
-        instance.opt_string_present = "Hello Optional";
-        instance.nul_int = 99;
-        instance.nul_string_present = "Hello Nullable";
-
+        outer_t instance = make_instance();
         std::span<uint8_t> byte_span = byte_buf;
 
         status = mold::msgpack_from(instance, byte_span);
@@ -290,7 +248,7 @@ int main()
         mold::msgpack_pretty(byte_span, 0);
         printf("\n");
 
-        msgpack_demo_t decoded = {};
+        outer_t decoded = {};
         std::span<const uint8_t> msgpack_in = {byte_span.data(), byte_span.size()};
 
         status = mold::msgpack_to(decoded, msgpack_in);
