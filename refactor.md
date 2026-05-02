@@ -246,7 +246,9 @@ behaviour but tighten the result. None affects measurements meaningfully.
 | `f55b500` | Collapse `msgpack_demo_t` into `outer_t` + `make_instance()` | −44 lines in `main.cpp`; MsgPack demo now exercises the full struct |
 | `222e7ed` | Idea 3a — unify CBOR/MsgPack pretty-printers via shared helpers in `pretty_common.h` (function-pointer recurse callback) | −236 B binary; −37 source lines |
 | `cce2313` | Idea 3c.b — extend `field_t<>` keys to MessagePack; unify `MOLD_REFLECTION_FIELD_KEYS` flag | +1072 B binary __with flag on__; zero off; MsgPack `outer_t` wire shrinks 968 → 913 B per emit |
-| `(this commit)` | 3c.b follow-up: 10 MsgPack `field_t` test cases mirroring `test_cbor.cpp` | +10 cases / +46 assertions; tests now 148 / 709 |
+| `5f79b86` | 3c.b follow-up: 10 MsgPack `field_t` test cases mirroring `test_cbor.cpp` | +10 cases / +46 assertions; tests now 148 / 709 |
+| `0a38644` | `refactor(field)`: consolidate field-keys infrastructure across formats | Source-only; zero behavioural change |
+| `184e1d0` | `feat(refl)`: JSON `field_t<>` keys + diagnostic-flag consolidation (this commit) | JSON wire keys for `field_t<>` are now stringified `Key`; reflection grew `m.json_key` / `m.diag_name` / `m.type_name`; consolidated `SIZE_ENABLED` + `TYPE_NAME_ENABLED` + `DIAG_NAME_ENABLED` into single `MOLD_REFLECTION_DIAGNOSTIC_ENABLED`; latent `TYPE_NAME=true` build bug fixed; tests 147 / 703 |
 
 ## Ideas surfaced during the work
 
@@ -265,13 +267,16 @@ list.
     compile-time `Key` directly, mirroring CBOR's existing behaviour. The
     flag was unified across both binary formats (no per-format split — there
     was no realistic use case for asymmetric per-format choice).
-  - __JSON__ deliberately deferred. JSON requires string keys at the wire
-    level, so non-string `Key` values would need stringification. The
-    natural answer (`{1: ...}` → `{"1": ...}`) breaks JSON's debuggability
-    promise (readable field names) and structural keys (`std::array` etc.)
-    don't have a clean JSON encoding. Verdict: keep the asymmetry, document
-    it. Users who want compact keys should use CBOR or MsgPack — exactly
-    the formats `field_t<>` was designed for.
+  - __JSON__ resolved in `184e1d0`. JSON now emits the stringified `Key`
+    (`{"1": ..., "4": ...}`) when `MOLD_REFLECTION_FIELD_KEYS=true`,
+    using a new `json_name_encoder` (compile-time itoa for integers,
+    char-array passthrough, enum recursion). Floating-point and
+    structural-array keys remain unreachable from JSON — an unsupported
+    key shape silently leaves `m.json_key` empty, so the field can only
+    be addressed via the binary formats. Reflection layout grew to carry
+    both wire-form key chars (`m.json_key`) and the C++ identifier
+    (`m.diag_name`) when both are needed; honest cost is +16 B per
+    reflection node when `DIAGNOSTIC_ENABLED=true` is also set.
 
 - __Branch hygiene at merge time.__ Once `refactor/review-batch-1` lands on
   master, the five sibling branches (`p15-light`, `p15-heavy`, `frame-1`,

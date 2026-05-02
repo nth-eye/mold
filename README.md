@@ -256,7 +256,7 @@ mold::error_t mold::msgpack_pretty(std::span<const uint8_t> msgpack, int indent 
 | `mold::irange_t<Min, Max>` | number (range-checked)                   | integer (range-checked)        | integer (range-checked)        |
 | `mold::frange_t<Min, Max>` | number (range-checked)                   | float (range-checked)          | float (range-checked)          |
 | `mold::float16_t`          | number                                   | float16                        | float32                        |
-| `mold::field_t<Key, T>`    | uses member name (key ignored)           | uses `Key` as map key          | uses `Key` as map key          |
+| `mold::field_t<Key, T>`    | stringified `Key` (FK on); member name (FK off) | uses `Key` as map key          | uses `Key` as map key          |
 
 ## Usage examples
 
@@ -414,8 +414,9 @@ Both CBOR and MessagePack support any data item as a map key, not just
 strings. Use `mold::field_t<Key, T>` to assign a compile-time key to a struct
 member. `Key` can be an integer, float, or any C++20 structural type
 (e.g. `std::array`). CBOR and MessagePack emit `Key` as the raw wire-encoded
-map key; JSON ignores it and uses the reflected member name (JSON requires
-string keys, so non-string `Key` values would break JSON ergonomics).
+map key; JSON emits the stringified form of `Key` (e.g. `"1"`, `"-7"`,
+`"alg"`) when the flag is on, falling back to the reflected member name when
+the flag is off.
 
 This feature is gated by the `MOLD_REFLECTION_FIELD_KEYS` build flag (off by
 default). When the flag is on, every member's key — `field_t<>` or plain — is
@@ -438,18 +439,22 @@ assert(mold::cbor_from(header, out) == mold::error_t::ok);
 std::span<uint8_t> mp_out = buf;
 assert(mold::msgpack_from(header, mp_out) == mold::error_t::ok);
 
-// JSON round-trip: keys are always member names "alg" and "kid"
-std::string_view json_sv = R"({"alg": 42, "kid": "my-key"})";
+// JSON round-trip: keys are stringified Key values "1" and "4"
+std::string_view json_sv = R"({"1": 42, "4": "my-key"})";
 assert(mold::json_to(header, json_sv) == mold::error_t::ok);
 ```
 
-Negative integer, floating-point, and structural keys are also supported:
+Negative integer, floating-point, and structural keys are also supported on
+the binary side. JSON only addresses the integer / enum / `std::array<char, N>`
+key shapes — fields with floating-point or structural-array keys are not
+reachable from JSON (wrap such fields in `std::optional<>` if you also
+serialize via JSON):
 
 ```cpp
 struct example_t {
-    mold::field_t<-1, bool> flag;
-    mold::field_t<3.14, int> pi_val;
-    mold::field_t<std::array<int, 2>{10, 20}, uint8_t> composite;
+    mold::field_t<-1, bool> flag;                                       // JSON: "-1"
+    mold::field_t<3.14, int> pi_val;                                    // JSON: unreachable
+    mold::field_t<std::array<int, 2>{10, 20}, uint8_t> composite;       // JSON: unreachable
 };
 ```
 
