@@ -61,7 +61,11 @@ MOLD_NOINLINE inline error_t json_write_impl(const json_sink_t& w, const reflect
                 }
                 MOLD_TRY(newline_and_indent(depth + 1));
                 first = false;
-                MOLD_TRY(w.write_escaped_string(m.name));
+#if (MOLD_REFLECTION_FIELD_KEYS)
+                MOLD_TRY(w.write_escaped_string(m.json_key));
+#else
+                MOLD_TRY(w.write_escaped_string(m.diag_name));
+#endif
                 MOLD_TRY(w.write_literal(indent ? ": " : ":"));
                 MOLD_TRY(json_write_impl(w, &m, static_cast<const char*>(base) + m.offset, indent, depth + 1));
             }
@@ -98,8 +102,7 @@ MOLD_NOINLINE inline error_t json_write_impl(const json_sink_t& w, const reflect
             if (refl->element_count != reflection_t::dynamic_count &&
                 refl->element_count != cnt)
             {
-                MOLD_DEBUG_LOG("FAIL: Encoded homogeneous array '%s' count mismatch. Expected %u, wrote %zu.",
-                    refl->name.data(),
+                MOLD_DEBUG_LOG("FAIL: Encoded homogeneous array count mismatch. Expected %u, wrote %zu.",
                     refl->element_count, cnt);
                 return error_t::array_size_mismatch;
             }

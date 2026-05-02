@@ -279,21 +279,24 @@ struct reflection_t {
     static constexpr uint32_t dynamic_count = std::numeric_limits<uint32_t>::max();
 
     reflection_span_t members = {};             ///< Direct child reflections, or single element type for arrays.
-#if (MOLD_REFLECTION_TYPE_NAME_ENABLED)
-    std::string_view type = {};                 ///< Member type name (debug/diagnostic only).
+#if (MOLD_REFLECTION_DIAGNOSTIC_ENABLED)
+    std::string_view type_name = {};            ///< C++ member type name (debug/diagnostic only).
 #endif
-#if (MOLD_REFLECTION_NAME_NEEDED)
-    std::string_view name = {};                 ///< Member name for aggregates; element type name for arrays.
+#if (MOLD_REFLECTION_DIAG_NAME_NEEDED)
+    std::string_view diag_name = {};            ///< C++ identifier - text fallback for any format and diagnostics.
 #endif
 #if (MOLD_REFLECTION_FIELD_KEYS)
+#if (MOLD_REFLECTION_JSON_ENABLED)
+    std::string_view json_key = {};             ///< JSON wire-form key chars (only when field-key pre-encoding is on).
+#endif
 #if (MOLD_REFLECTION_CBOR_ENABLED)
-    std::span<const uint8_t> cbor_key;          ///< Pre-encoded CBOR key bytes (empty = use string name).
+    std::span<const uint8_t> cbor_key;          ///< Pre-encoded CBOR key bytes.
 #endif
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
-    std::span<const uint8_t> msgpack_key;       ///< Pre-encoded MessagePack key bytes (empty = use string name).
+    std::span<const uint8_t> msgpack_key;       ///< Pre-encoded MessagePack key bytes.
 #endif
 #endif
-#if (MOLD_REFLECTION_SIZE_ENABLED)
+#if (MOLD_REFLECTION_DIAGNOSTIC_ENABLED)
     uint32_t size = 0;                          ///< Size of the member in bytes.
 #endif
     uint32_t offset = 0;                        ///< Byte offset of the member in the parent object.
@@ -358,21 +361,11 @@ inline size_t count_non_skipped(const reflection_t* refl, const void* base, io_h
 }
 
 template<class T> struct type_info_t;
+template<class T> struct type_name_holder_t;
 
 /**
- * @brief Populate a `reflection_t` node for a given type.
- *
- * Centralises the per-format handler and type-mask wiring that is
- * shared between `type_info_t::members_info_` and `type_info_t::self_`.
- *
- * @tparam Field   The (possibly optional-wrapped) type of the node
- * @param members  Pre-resolved child reflections (avoids recursive instantiation)
- * @param name     Member name (empty for root / container element nodes)
- * @param offset   Byte offset within the parent aggregate (0 for root)
- * @return Fully populated `reflection_t`
- */
-/**
  * @brief Per-type descriptor for `Field`. One static instance per unique type.
+ *
  */
 template<class Field>
 inline constexpr type_descriptor_t type_descriptor_v = [] {
@@ -393,18 +386,37 @@ inline constexpr type_descriptor_t type_descriptor_v = [] {
     return d;
 }();
 
+/**
+ * @brief Populate a `reflection_t` node for a given type.
+ *
+ * Centralises the per-format handler and type-mask wiring that is
+ * shared between `type_info_t::members_info_` and `type_info_t::self_`.
+ *
+ * @tparam Field   The (possibly optional-wrapped) type of the node
+ * @param members  Pre-resolved child reflections (avoids recursive instantiation)
+ * @param diag     C++ identifier (empty for root / container element nodes)
+ * @param offset   Byte offset within the parent aggregate (0 for root)
+ * @return Fully populated `reflection_t`
+ */
 template<class Field>
-constexpr reflection_t make_reflection(reflection_span_t members, std::string_view name = {}, uint32_t offset = 0)
+constexpr reflection_t make_reflection(reflection_span_t members, [[maybe_unused]] std::string_view diag = {}, uint32_t offset = 0)
 {
     reflection_t info = {};
     info.members = members;
-#if (MOLD_REFLECTION_TYPE_NAME_ENABLED)
-    info.type = type_info_t<Field>::name();
+#if (MOLD_REFLECTION_DIAGNOSTIC_ENABLED)
+    info.type_name = type_name_holder_t<Field>::value();
 #endif
-#if (MOLD_REFLECTION_NAME_NEEDED)
-    info.name = name;
+#if (MOLD_REFLECTION_FIELD_KEYS && MOLD_REFLECTION_JSON_ENABLED)
+    if constexpr (is_field<decay_optional_t<Field>>) {
+        info.json_key = extract_text_key<decay_optional_t<Field>>();
+    } else {
+        info.json_key = diag;
+    }
 #endif
-#if (MOLD_REFLECTION_SIZE_ENABLED)
+#if (MOLD_REFLECTION_DIAG_NAME_NEEDED)
+    info.diag_name = diag;
+#endif
+#if (MOLD_REFLECTION_DIAGNOSTIC_ENABLED)
     info.size = sizeof(Field);
 #endif
     info.offset = offset;
@@ -458,18 +470,16 @@ constexpr reflection_t make_reflection(reflection_span_t members, std::string_vi
 }
 
 /**
- * @brief Reflection information storage for a given type.
+ * @brief Compact static storage for the pretty-printed name of `T`.
  *
- * @tparam T Type
+ * Extracted out of `type_info_t` so callers can obtain the type name without
+ * forcing instantiation of `self_` — which is what `make_reflection<T>` needs
+ * when populating `info.type_name`.
  */
 template<class T>
-struct type_info_t {
-    using tuple_type = decay_aggregate_t<T>;
-    static constexpr auto name()    { return std::string_view{name_.data(), name_.size() - 1}; }
-    static constexpr auto size()    { return sizeof(T); }
-    static constexpr auto members() { return std::span{members_info_}; }
-    static constexpr auto depth()   { return depth_; }
-    static constexpr auto& self()   { return self_; }
+struct type_name_holder_t {
+    static constexpr auto& storage() { return name_; }
+    static constexpr auto value() { return std::string_view{name_.data(), name_.size() - 1}; }
 private:
     static constexpr auto name_ = [] {
         constexpr auto name = type_name_helper<T>();
@@ -477,6 +487,22 @@ private:
         std::copy(name.begin(), name.end(), arr.begin());
         return arr;
     }();
+};
+
+/**
+ * @brief Reflection information storage for a given type.
+ *
+ * @tparam T Type
+ */
+template<class T>
+struct type_info_t {
+    using tuple_type = decay_aggregate_t<T>;
+    static constexpr auto name()    { return type_name_holder_t<T>::value(); }
+    static constexpr auto size()    { return sizeof(T); }
+    static constexpr auto members() { return std::span{members_info_}; }
+    static constexpr auto depth()   { return depth_; }
+    static constexpr auto& self()   { return self_; }
+private:
     static constexpr auto direct_members_ = count_members<T>();
     static constexpr auto members_info_ = [] {
         if constexpr (is_homogenous_container<T>) {
@@ -547,7 +573,7 @@ constexpr auto type_name()
 template<class T, size_t I>
 constexpr auto member_name()
 {
-    return type_info_t<T>::members()[I].name;
+    return member_info_t<T, I>::name();
 }
 
 }

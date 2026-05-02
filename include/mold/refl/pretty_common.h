@@ -266,7 +266,11 @@ inline void pretty_print_schema(const reflection_t& refl, int indent, int depth 
         for (size_t i = 0; i < refl.members.size(); ++i) {
             const auto& m = refl.members[i];
             print_indent(indent, depth + 1);
-            MOLD_PRINT("\"%.*s\":", int(m.name.size()), m.name.data());
+#if (MOLD_REFLECTION_DIAG_NAME_NEEDED)
+            MOLD_PRINT("\"%.*s\":", int(m.diag_name.size()), m.diag_name.data());
+#else
+            MOLD_PRINT("\"\":");
+#endif
             if (indent) {
                 MOLD_PRINT(" ");
             }

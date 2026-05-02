@@ -49,8 +49,6 @@ MOLD_NOINLINE inline void cbor_print_schema(const reflection_t& refl, int indent
     pretty_print_schema<cbor_pretty_policy_t>(refl, indent, depth);
 }
 
-#endif
-
 /**
  * @brief Serialize CBOR bytes to diagnostic notation.
  *
@@ -313,6 +311,8 @@ inline error_t cbor_pretty(std::span<const uint8_t> cbor, int indent = 0)
         return MOLD_PUTCHAR(b) != EOF;
     }, nullptr, indent);
 }
+
+#endif
 
 #endif
 

@@ -79,7 +79,7 @@ MOLD_NOINLINE inline error_t cbor_write_impl(const cbor_sink_t& w, const reflect
                 refl->element_count != cnt)
             {
                 MOLD_DEBUG_LOG("FAIL: Encoded homogeneous array '%s' count mismatch. Expected %u, wrote %zu.",
-                    refl->name.data(),
+                    refl->diag_name.data(),
                     refl->element_count, cnt);
                 return error_t::array_size_mismatch;
             }
@@ -120,15 +120,10 @@ MOLD_NOINLINE inline error_t cbor_write_fields_impl(const cbor_sink_t& w, const 
         if (should_skip(m, base, &type_descriptor_t::cbor_handler))
             continue;
 #if (MOLD_REFLECTION_FIELD_KEYS)
-        if (!m.cbor_key.empty()) {
-            MOLD_TRY(w.write_bytes(m.cbor_key));
-        } else
+        MOLD_TRY(w.write_bytes(m.cbor_key));
+#else
+        MOLD_TRY(w.write_text(m.diag_name));
 #endif
-        {
-#if (MOLD_REFLECTION_NAME_NEEDED)
-            MOLD_TRY(w.write_text(m.name));
-#endif
-        }
         MOLD_TRY(cbor_write_impl(w, &m, static_cast<const char*>(base) + m.offset));
     }
     return error_t::ok;

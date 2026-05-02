@@ -18,11 +18,8 @@
 #ifndef MOLD_REFLECTION_FIELD_KEYS
 #define MOLD_REFLECTION_FIELD_KEYS          false
 #endif
-#ifndef MOLD_REFLECTION_SIZE_ENABLED
-#define MOLD_REFLECTION_SIZE_ENABLED        false
-#endif
-#ifndef MOLD_REFLECTION_TYPE_NAME_ENABLED
-#define MOLD_REFLECTION_TYPE_NAME_ENABLED   false
+#ifndef MOLD_REFLECTION_DIAGNOSTIC_ENABLED
+#define MOLD_REFLECTION_DIAGNOSTIC_ENABLED  false
 #endif
 
 #ifndef MOLD_PRINT_ENABLED
@@ -33,14 +30,28 @@
 #endif
 
 /**
- * @brief True when at least one format needs the string member name.
+ * @brief True when the C++ identifier should be carried in reflection.
  *
+ * Required as the runtime text-key fallback whenever `MOLD_REFLECTION_FIELD_KEYS`
+ * is off (every format encodes member names as text). Also implied by
+ * `MOLD_REFLECTION_DIAGNOSTIC_ENABLED` (carry diagnostic metadata) and
+ * `MOLD_DEBUG_ENABLED` (`MOLD_DEBUG_LOG` references `diag_name`).
  */
-#define MOLD_REFLECTION_NAME_NEEDED (   \
-    MOLD_REFLECTION_JSON_ENABLED ||     \
-    (MOLD_REFLECTION_CBOR_ENABLED && !MOLD_REFLECTION_FIELD_KEYS) || \
-    (MOLD_REFLECTION_MSGPACK_ENABLED && !MOLD_REFLECTION_FIELD_KEYS) || \
-    MOLD_PRINT_ENABLED ||              \
+#define MOLD_REFLECTION_DIAG_NAME_NEEDED (  \
+    !MOLD_REFLECTION_FIELD_KEYS ||          \
+    MOLD_REFLECTION_DIAGNOSTIC_ENABLED ||    \
     MOLD_DEBUG_ENABLED)
+
+/**
+ * @brief True when string-keyed `find_member` is needed.
+ *
+ * Internal macro — gates the text-keyed lookup helper in the parse stack.
+ * JSON always uses it; CBOR/MessagePack use it only when field-key
+ * pre-encoding is disabled.
+ */
+#define MOLD_REFLECTION_TEXT_KEY_NEEDED (   \
+    MOLD_REFLECTION_JSON_ENABLED ||         \
+    (MOLD_REFLECTION_CBOR_ENABLED && !MOLD_REFLECTION_FIELD_KEYS) || \
+    (MOLD_REFLECTION_MSGPACK_ENABLED && !MOLD_REFLECTION_FIELD_KEYS))
 
 #endif

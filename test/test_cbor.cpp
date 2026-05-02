@@ -210,25 +210,6 @@ TEST_CASE("field_t CBOR enum key")
     CHECK(decoded.kid.value == "our-key");
 }
 
-TEST_CASE("field_t JSON round-trip uses member names")
-{
-    cose_like_t instance = {.alg = -7, .kid = {"our-key"}};
-    char buf[256];
-    std::span<char> text = buf;
-    REQUIRE(mold::json_from(instance, text, 0) == mold::error_t::ok);
-
-    std::string_view json_sv = {text.data(), text.size()};
-    // JSON should use member names "alg" and "kid", not integer keys
-    CHECK(json_sv.find("\"alg\"") != std::string_view::npos);
-    CHECK(json_sv.find("\"kid\"") != std::string_view::npos);
-
-    cose_like_t decoded = {};
-    std::string_view sv2 = {text.data(), text.size()};
-    REQUIRE(mold::json_to(decoded, sv2) == mold::error_t::ok);
-    CHECK(decoded.alg.value == -7);
-    CHECK(decoded.kid.value == "our-key");
-}
-
 struct field_container_t {
     mold::field_t<1, std::vector<int>> items;
     mold::field_t<2, std::array<uint8_t, 3>> triple;

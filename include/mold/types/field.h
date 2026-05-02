@@ -188,30 +188,104 @@ struct msgpack_encoder {
 };
 
 /**
+ * @brief Concept: key shapes that have a sensible JSON-text encoding.
+ *
+ * Used to decide whether `extract_text_key` materializes a JSON key or returns
+ * an empty view. Shapes outside this set (floats, structural arrays) keep the
+ * field unreachable from JSON but remain usable from CBOR/MessagePack with
+ * `MOLD_REFLECTION_FIELD_KEYS` enabled.
+ */
+template<class K>
+concept is_json_name_supported =
+    is_char_array<K> ||
+    is_enumeration<K> ||
+    std::is_integral_v<K>;
+
+/**
+ * @brief Encoder tag for JSON object-key text.
+ *
+ * Emits the wire-form characters that go inside the JSON string quotes (no
+ * quoting, no escaping — supported key shapes produce safe ASCII). Shared
+ * with CBOR/MessagePack as the runtime text fallback when `MOLD_REFLECTION_FIELD_KEYS`
+ * is off. Supported shapes are constrained by `is_json_name_supported`.
+ */
+struct json_name_encoder {
+    template<auto Val, class W>
+    static constexpr void encode(W& w)
+    {
+        using K = std::remove_cvref_t<decltype(Val)>;
+        if constexpr (is_char_array<K>) {
+            constexpr auto N = std::tuple_size_v<K>;
+            constexpr auto text_len = (N > 0 && Val[N - 1] == '\0') ? N - 1 : N;
+            for (size_t i = 0; i < text_len; ++i) {
+                w.write_byte(static_cast<uint8_t>(Val[i]));
+            }
+        } else if constexpr (is_enumeration<K>) {
+            encode<+Val>(w);
+        } else if constexpr (std::is_integral_v<K>) {
+            using U = std::make_unsigned_t<K>;
+            U v;
+            if constexpr (std::is_signed_v<K>) {
+                if (Val < 0) {
+                    w.write_byte(uint8_t('-'));
+                    v = U(0) - U(Val);
+                } else {
+                    v = U(Val);
+                }
+            } else {
+                v = U(Val);
+            }
+            char buf[24];
+            size_t n = 0;
+            if (v == 0) {
+                buf[n++] = '0';
+            } else {
+                while (v) {
+                    buf[n++] = char('0' + v % 10);
+                    v /= 10;
+                }
+            }
+            for (size_t i = 0; i < n; ++i) {
+                w.write_byte(static_cast<uint8_t>(buf[n - 1 - i]));
+            }
+        }
+    }
+};
+
+/**
  * @brief Static storage for the format-encoded key of a compile-time value.
  *
  * Two-pass constexpr: first counts bytes via the encoder, then writes into an
  * exactly-sized array. One template handles all formats; the encoder tag
- * (e.g. `cbor_encoder`, `msgpack_encoder`) selects the wire format.
+ * (e.g. `cbor_encoder`, `msgpack_encoder`, `json_name_encoder`) selects the
+ * wire format. The `Byte` parameter selects the storage element type — use
+ * `char` for text keys, `uint8_t` for binary keys.
  *
  * @tparam Encoder Encoder tag with `template<auto Val, class W> static encode(W&)`.
  * @tparam Key     Compile-time key value.
+ * @tparam Byte    Storage element type (`uint8_t` or `char`).
  */
-template<class Encoder, auto Key>
+template<class Encoder, auto Key, class Byte = uint8_t>
 struct key_storage_t {
     static constexpr size_t len = [] {
         struct counter_t {
             size_t n = 0;
-            constexpr error_t write_byte(uint8_t) { ++n; return error_t::ok; }
+            constexpr error_t write_byte(uint8_t) { 
+                ++n; 
+                return error_t::ok; 
+            }
         } c;
         Encoder::template encode<Key>(c);
         return c.n;
     }();
     static constexpr auto encoded = [] {
         struct writer_t {
-            std::array<uint8_t, len> data{};
+            std::array<Byte, len> data{};
             size_t pos = 0;
-            constexpr error_t write_byte(uint8_t b) { data[pos++] = b; return error_t::ok; }
+            constexpr error_t write_byte(uint8_t b) { 
+                data[pos++] = static_cast<Byte>(b); 
+                return error_t::ok; 
+            }
         } w;
         Encoder::template encode<Key>(w);
         return w.data;
@@ -271,6 +345,32 @@ constexpr std::span<const uint8_t> extract_key()
     if constexpr (is_field<T>) {
         constexpr auto& s = detail::key_storage_t<Encoder, std::remove_cvref_t<T>::key>::encoded;
         return {s.data(), s.size()};
+    } else {
+        return {};
+    }
+}
+
+/**
+ * @brief Extract pre-encoded JSON-text key for a `field_t` type.
+ *
+ * Returns a `std::string_view` over the chars that go inside JSON object-key
+ * quotes (no quoting, no escaping). For non-`field_t` types, returns an empty
+ * view — the caller is expected to fall back to the C++ member name.
+ *
+ * @tparam T Type to inspect (may or may not be a `field_t`).
+ * @return  String view of pre-encoded JSON-text key bytes, or empty.
+ */
+template<class T>
+constexpr std::string_view extract_text_key()
+{
+    if constexpr (is_field<T>) {
+        using K = std::remove_cvref_t<decltype(std::remove_cvref_t<T>::key)>;
+        if constexpr (detail::is_json_name_supported<K>) {
+            constexpr auto& s = detail::key_storage_t<detail::json_name_encoder, std::remove_cvref_t<T>::key, char>::encoded;
+            return {s.data(), s.size()};
+        } else {
+            return {};
+        }
     } else {
         return {};
     }

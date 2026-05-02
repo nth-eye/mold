@@ -24,6 +24,9 @@ struct msgpack_policy_t {
     static bool type_has(type_t mask, type_t bit) { return msgpack_type_has(mask, bit); }
     static type_t get_type(const reflection_t& r) { return r.desc ? r.desc->msgpack_type : type_t{}; }
     static io_handler_t get_handler(const reflection_t& r) { return r.desc ? r.desc->msgpack_handler : nullptr; }
+#if (!MOLD_REFLECTION_FIELD_KEYS)
+    static std::string_view text_key(const reflection_t& m) { return m.diag_name; }
+#endif
 };
 
 /**
@@ -275,7 +278,7 @@ MOLD_NOINLINE inline error_t msgpack_parse_impl(
                 MOLD_TRY(msgpack_skip_value(ptr, end));
                 idx = stack.template find_member_by_key<&reflection_t::msgpack_key>(f, {key_start, ptr});
             }
-#elif (MOLD_REFLECTION_NAME_NEEDED)
+#elif (MOLD_REFLECTION_TEXT_KEY_NEEDED)
             {
                 // MessagePack map keys must be strings
                 msgpack_result_t key = msgpack_parse_primitive(ptr, end);

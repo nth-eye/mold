@@ -24,6 +24,11 @@ struct json_policy_t {
     static bool type_has(type_t mask, type_t bit) { return json_type_has(mask, bit); }
     static type_t get_type(const reflection_t& r) { return r.desc ? r.desc->json_type : type_t{}; }
     static io_handler_t get_handler(const reflection_t& r) { return r.desc ? r.desc->json_handler : nullptr; }
+#if (MOLD_REFLECTION_FIELD_KEYS)
+    static std::string_view text_key(const reflection_t& m) { return m.json_key; }
+#else
+    static std::string_view text_key(const reflection_t& m) { return m.diag_name; }
+#endif
 };
 
 /**

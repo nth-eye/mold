@@ -46,6 +46,8 @@ clock_t exec_time_avg(Args&& ...args)
     return exec_time<N>(std::forward<Args>(args)...) / N;
 }
 
+#if (MOLD_REFLECTION_DIAGNOSTIC_ENABLED)
+
 /**
  * @brief Recursively print a struct's reflection tree with offset and type info.
  *
@@ -56,8 +58,10 @@ clock_t exec_time_avg(Args&& ...args)
  * @param base_offset Absolute byte offset of the current struct within the root.
  * @param indent Number of spaces per indentation level.
  * @param depth Current nesting depth (0 = top level).
+ * @param tuple_parent True when iterating heterogeneous tuple positions —
+ *                     replaces member labels with `[I]` indices.
  */
-inline void print_reflection_recursive(reflection_span_t members, int num_pad, int col_pad_1, int col_pad_2, size_t base_offset, int indent, int depth = 0)
+inline void print_reflection_recursive(reflection_span_t members, int num_pad, int col_pad_1, int col_pad_2, size_t base_offset, int indent, int depth = 0, bool tuple_parent = false)
 {
     auto print_end_marker = [&] {
         char end_marker_buf[32];
@@ -65,7 +69,23 @@ inline void print_reflection_recursive(reflection_span_t members, int num_pad, i
         MOLD_PRINT("%-*s", col_pad_1 + col_pad_2 + 11 + num_pad * 2, end_marker_buf);
         print_indent(indent, depth - 1);
     };
-    for (const auto& member_info : members) {
+    // Tuple position prefix `[I] ` printed before the type; no-op otherwise.
+    auto print_tuple_prefix = [&](size_t idx) {
+        if (tuple_parent) {
+            MOLD_PRINT("[%zu] ", idx);
+        }
+    };
+    // Trailing diag_name (with leading space); skipped inside a tuple parent.
+    auto print_diag_name = [&](const reflection_t& m) {
+        if (tuple_parent) {
+            return;
+        }
+        if (!m.diag_name.empty()) {
+            MOLD_PRINT(" %.*s", int(m.diag_name.size()), m.diag_name.data());
+        }
+    };
+    for (size_t idx = 0; idx < members.size(); ++idx) {
+        const auto& member_info = members[idx];
         // Calculate absolute offset
         size_t absolute_offset = base_offset + member_info.offset;
         // Print absolute and relative offsets
@@ -75,74 +95,51 @@ inline void print_reflection_recursive(reflection_span_t members, int num_pad, i
         print_indent(indent, depth);
 
         if (member_info.element_count) {
-            if (member_info.element_count == reflection_t::dynamic_count) {
-#if (MOLD_REFLECTION_SIZE_ENABLED)
-                MOLD_PRINT("vector [ // %u-byte\n", member_info.size);
-#else
-                MOLD_PRINT("vector [\n");
-#endif
+            const bool dynamic = (member_info.element_count == reflection_t::dynamic_count);
+            const bool heterogeneous = !dynamic && member_info.members.size() > 1;
+            const bool primitive_element = !heterogeneous && !member_info.members.empty()
+                && member_info.members[0].members.empty()
+                && member_info.members[0].element_count == 0;
+
+            if (primitive_element) {
+                // Single-line form: "array<T, N> name;" or "vector<T> name;"
+                const auto& elem = member_info.members[0];
+                print_tuple_prefix(idx);
+                if (dynamic) {
+                    MOLD_PRINT("vector<%.*s>", int(elem.type_name.size()), elem.type_name.data());
+                } else {
+                    MOLD_PRINT("array<%.*s, %u>", int(elem.type_name.size()), elem.type_name.data(), member_info.element_count);
+                }
+                print_diag_name(member_info);
+                MOLD_PRINT("; // %u-byte\n", member_info.size);
             } else {
-#if (MOLD_REFLECTION_SIZE_ENABLED)
-                MOLD_PRINT("array<%u> [ // %u-byte\n", member_info.element_count, member_info.size);
-#else
-                MOLD_PRINT("array<%u> [\n", member_info.element_count);
-#endif
+                // Multi-line form for tuples and arrays of structs
+                print_tuple_prefix(idx);
+                if (dynamic) {
+                    MOLD_PRINT("vector [ // %u-byte\n", member_info.size);
+                } else {
+                    MOLD_PRINT("array<%u> [ // %u-byte\n", member_info.element_count, member_info.size);
+                }
+                print_reflection_recursive(member_info.members, num_pad, col_pad_1, col_pad_2, absolute_offset, indent, depth + 1, heterogeneous);
+                print_end_marker();
+                MOLD_PRINT("]");
+                print_diag_name(member_info);
+                MOLD_PRINT(";\n");
             }
-            print_reflection_recursive(member_info.members, num_pad, col_pad_1, col_pad_2, absolute_offset, indent, depth + 1);
-            print_end_marker();
-#if (MOLD_REFLECTION_NAME_NEEDED)
-            if (member_info.name.empty()) {
-                MOLD_PRINT("];\n");
-            } else {
-                MOLD_PRINT("] %.*s;\n", int(member_info.name.size()), member_info.name.data());
-            }
-#else
-            MOLD_PRINT("];\n");
-#endif
         } else {
             if (member_info.members.empty()) {
-#if (MOLD_REFLECTION_TYPE_NAME_ENABLED)
-                MOLD_PRINT("%.*s ", int(member_info.type.size()), member_info.type.data()); 
-#endif
-#if (MOLD_REFLECTION_NAME_NEEDED)
-                if (!member_info.name.empty()) {
-#if (MOLD_REFLECTION_SIZE_ENABLED)
-                    MOLD_PRINT("%.*s; // %u-byte\n", int(member_info.name.size()),
-                        member_info.name.data(),
-                        member_info.size);
-#else
-                    MOLD_PRINT("%.*s;\n", int(member_info.name.size()), member_info.name.data());
-#endif
-                } else
-#endif
-                {
-#if (MOLD_REFLECTION_SIZE_ENABLED)
-                    MOLD_PRINT("; // %u-byte\n", member_info.size);
-#else
-                    MOLD_PRINT(";\n");
-#endif
-                }
+                print_tuple_prefix(idx);
+                MOLD_PRINT("%.*s", int(member_info.type_name.size()), member_info.type_name.data());
+                print_diag_name(member_info);
+                MOLD_PRINT("; // %u-byte\n", member_info.size);
             } else {
-#if (MOLD_REFLECTION_TYPE_NAME_ENABLED)
-                MOLD_PRINT("struct %.*s {", int(member_info.type.size()), member_info.type.data());
-#else
-                MOLD_PRINT("struct {");
-#endif
-#if (MOLD_REFLECTION_SIZE_ENABLED)
-                MOLD_PRINT("// %u-byte\n", member_info.size);
-#else
-                MOLD_PRINT("\n");
-#endif
+                print_tuple_prefix(idx);
+                MOLD_PRINT("struct %.*s { // %u-byte\n", int(member_info.type_name.size()), member_info.type_name.data(), member_info.size);
                 print_reflection_recursive(member_info.members, num_pad, col_pad_1, col_pad_2, absolute_offset, indent, depth + 1);
                 print_end_marker();
-#if (MOLD_REFLECTION_NAME_NEEDED)
-                if (!member_info.name.empty()) {
-                    MOLD_PRINT("} %.*s;\n", int(member_info.name.size()), member_info.name.data());
-                } else
-#endif
-                {
-                    MOLD_PRINT("};\n");
-                }
+                MOLD_PRINT("}");
+                print_diag_name(member_info);
+                MOLD_PRINT(";\n");
             }
         }
     }
@@ -191,6 +188,8 @@ void print_reflection()
         col_width_2 - 5 - top_level_padding + 2, 0, 4, 1);
     MOLD_PRINT("%-*s};\n", total_offset_width, ".level_end_0");
 }
+
+#endif
 
 }
 

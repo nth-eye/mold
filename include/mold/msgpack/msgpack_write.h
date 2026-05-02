@@ -79,7 +79,7 @@ MOLD_NOINLINE inline error_t msgpack_write_impl(const msgpack_sink_t& w, const r
                 refl->element_count != cnt)
             {
                 MOLD_DEBUG_LOG("FAIL: Encoded homogeneous array '%s' count mismatch. Expected %u, wrote %zu.",
-                    refl->name.data(),
+                    refl->diag_name.data(),
                     refl->element_count, cnt);
                 return error_t::array_size_mismatch;
             }
@@ -121,15 +121,10 @@ MOLD_NOINLINE inline error_t msgpack_write_fields_impl(const msgpack_sink_t& w, 
             continue;
         }
 #if (MOLD_REFLECTION_FIELD_KEYS)
-        if (!m.msgpack_key.empty()) {
-            MOLD_TRY(w.write_bytes(m.msgpack_key));
-        } else
+        MOLD_TRY(w.write_bytes(m.msgpack_key));
+#else
+        MOLD_TRY(w.write_text(m.diag_name));
 #endif
-        {
-#if (MOLD_REFLECTION_NAME_NEEDED)
-            MOLD_TRY(w.write_text(m.name));
-#endif
-        }
         MOLD_TRY(msgpack_write_impl(w, &m, static_cast<const char*>(base) + m.offset));
     }
     return error_t::ok;
@@ -294,8 +289,7 @@ struct msgpack_writer_t : msgpack_sink_t, vector_t<uint8_t, N> {
      * @param instance Instance to encode
      * @return `error_t::ok` on success
      */
-    template<class T>
-        requires (is_aggregate<T> && !is_string<T>)
+    template<class T> requires (is_aggregate<T> && !is_string<T>)
     error_t write_fields(const T& instance)
     {
         return msgpack_write_fields_impl(*this, &type_info_t<T>::self(), &instance);

@@ -343,3 +343,35 @@ TEST_CASE("MessagePack enum round-trip")
     CHECK(decoded.color == color_t::red);
     CHECK(decoded.val == signed_enum_t::zero);
 }
+
+// ---------------------------------------------------------------
+// field_t JSON behavior (cross-format type, JSON-side semantics)
+// ---------------------------------------------------------------
+
+#if (MOLD_REFLECTION_FIELD_KEYS)
+
+struct json_field_keys_t {
+    mold::field_t<1, int32_t> alg;
+    mold::field_t<4, std::string> kid;
+};
+
+TEST_CASE("field_t JSON round-trip uses stringified field key")
+{
+    json_field_keys_t instance = {.alg = -7, .kid = {"our-key"}};
+    char buf[256];
+    std::span<char> text = buf;
+    REQUIRE(mold::json_from(instance, text, 0) == mold::error_t::ok);
+
+    std::string_view json_sv = {text.data(), text.size()};
+    // JSON uses the stringified field_t Key — "1" and "4", not "alg"/"kid".
+    CHECK(json_sv.find("\"1\"") != std::string_view::npos);
+    CHECK(json_sv.find("\"4\"") != std::string_view::npos);
+
+    json_field_keys_t decoded = {};
+    std::string_view sv2 = {text.data(), text.size()};
+    REQUIRE(mold::json_to(decoded, sv2) == mold::error_t::ok);
+    CHECK(decoded.alg.value == -7);
+    CHECK(decoded.kid.value == "our-key");
+}
+
+#endif

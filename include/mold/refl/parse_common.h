@@ -24,14 +24,14 @@ struct parse_frame_t {
         flags_offset(flags_off)
     {}
 
-    const reflection_t* refl = nullptr;             ///< Reflection info for the C++ type this frame represents.
-    void* base = nullptr;                           ///< Base pointer of the struct instance.
-    uint32_t member_idx = 0;                        ///< Current index being processed.
-    uint32_t container_size = 0;                    ///< Expected number of elements (CBOR/MsgPack only, ignored by JSON).
-    uint16_t saved_flags_offset = 0;                ///< Saved offset for flag buffer management.
-    uint16_t flags_offset = 0;                      ///< Offset into global flags buffer.
-    bool post_item = false;                         ///< False = initial state; true = just finished a child item.
-    bool is_indefinite = false;                     ///< True if indefinite-length container (CBOR only).
+    const reflection_t* refl = nullptr; ///< Reflection info for the C++ type this frame represents.
+    void* base = nullptr;               ///< Base pointer of the struct instance.
+    uint32_t member_idx = 0;            ///< Current index being processed.
+    uint32_t container_size = 0;        ///< Expected number of elements (CBOR/MsgPack only, ignored by JSON).
+    uint16_t saved_flags_offset = 0;    ///< Saved offset for flag buffer management.
+    uint16_t flags_offset = 0;          ///< Offset into global flags buffer.
+    bool post_item = false;             ///< False = initial state; true = just finished a child item.
+    bool is_indefinite = false;         ///< True if indefinite-length container (CBOR only).
 };
 
 /**
@@ -171,7 +171,11 @@ struct parse_stack_t {
             if (!flags[frame.flags_offset + i] &&
                 !FormatPolicy::type_has(FormatPolicy::get_type(refl->members[i]), FormatPolicy::null_type))
             {
-                MOLD_DEBUG_LOG("FAIL: Missing required key: '%s'", refl->members[i].name.data());
+#if (MOLD_REFLECTION_DIAG_NAME_NEEDED)
+                MOLD_DEBUG_LOG("FAIL: Missing required key: '%s'", refl->members[i].diag_name.data());
+#else
+                MOLD_DEBUG_LOG("FAIL: Missing required key (idx=%zu)", i);
+#endif
                 return error_t::missing_key;
             }
         }
@@ -196,7 +200,7 @@ struct parse_stack_t {
             auto slot = handler(io_type_t::prepare_value, evt);
             if (!slot) {
                 MOLD_DEBUG_LOG("FAIL: Container prepare_value returned null for '%s' element %zu.",
-                    refl->name.data(), frame.member_idx);
+                    refl->diag_name.data(), frame.member_idx);
                 pop();
                 return error_t::handler_failure;
             }
@@ -204,7 +208,8 @@ struct parse_stack_t {
         } else {
             if (frame.member_idx >= refl->members.size()) {
                 MOLD_DEBUG_LOG("FAIL: Tuple '%s' exceeded expected size (%zu).",
-                    refl->name.data(), refl->members.size());
+                    refl->diag_name.data(), 
+                    refl->members.size());
                 return error_t::array_size_mismatch;
             }
             const auto& child = refl->members[frame.member_idx];
@@ -230,17 +235,21 @@ struct parse_stack_t {
         io_data_t evt { .mptr = frame.base, .slot_idx = 1 };
         auto prepared = handler(io_type_t::visit_nullable, evt);
         if (!prepared) {
-            MOLD_DEBUG_LOG("FAIL: visit_nullable returned null for '%s'.", frame.refl->name.data());
+            MOLD_DEBUG_LOG("FAIL: visit_nullable returned null for '%s'.", frame.refl->diag_name.data());
             return false;
         }
         frame.base = prepared;
         return true;
     }
 
-#if (MOLD_REFLECTION_NAME_NEEDED)
+#if (MOLD_REFLECTION_TEXT_KEY_NEEDED)
 
     /**
      * @brief Find schema member by key name and mark as found.
+     *
+     * Compares the incoming wire string against `FormatPolicy::text_key(refl)`,
+     * which selects between `json_key` and `diag_name` at compile time
+     * depending on the build configuration.
      *
      * @param frame Current object frame
      * @param key Key name to look up
@@ -250,7 +259,7 @@ struct parse_stack_t {
     {
         const auto* refl = frame.refl;
         for (size_t i = 0; i < refl->members.size(); ++i) {
-            if (refl->members[i].name == key) {
+            if (FormatPolicy::text_key(refl->members[i]) == key) {
                 if (flags[frame.flags_offset + i]) {
                     MOLD_DEBUG_LOG("FAIL: Duplicate key '%.*s'.", int(key.size()), key.data());
                     return size_t(-2); // duplicate

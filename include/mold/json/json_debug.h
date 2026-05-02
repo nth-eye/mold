@@ -45,7 +45,11 @@ inline void json_print_schema(const reflection_t& refl, int indent, int depth = 
         for (size_t i = 0; i < refl.members.size(); ++i) {
             const auto& member_refl = refl.members[i];
             print_indent(indent, depth + 1);
-            MOLD_PRINT("\"%.*s\":", int(member_refl.name.size()), member_refl.name.data());
+#if (MOLD_REFLECTION_DIAG_NAME_NEEDED)
+            MOLD_PRINT("\"%.*s\":", int(member_refl.diag_name.size()), member_refl.diag_name.data());
+#else
+            MOLD_PRINT("\"\":");
+#endif
             if (indent) {
                 MOLD_PRINT(" ");
             }

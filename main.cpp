@@ -66,7 +66,7 @@ struct outer_t {
     mold::field_t<1, int32_t> field_int_key;
     mold::field_t<-1, bool> field_neg_key;
     mold::field_t<99, std::string> field_string_val;
-    mold::field_t<std::array<int,2>{10,20}, uint16_t> field_array_key;
+    std::optional<mold::field_t<std::array<int,2>{10,20}, uint16_t>> field_array_key;
 #endif
 };
 
@@ -121,152 +121,107 @@ static outer_t make_instance()
     return instance;
 }
 
+// Encode `instance` into `first_buf`, show the encoded bytes/text, decode it back,
+// re-encode into `second_buf`, and verify byte/text equality.
+template<class Byte, size_t N, class Encode, class Decode, class Show>
+static int run_roundtrip(const char* label, const outer_t& instance,
+    Byte (&first_buf)[N],
+    Byte (&second_buf)[N],
+    Encode encode,
+    Decode decode, Show show)
+{
+    std::span<Byte> first{first_buf};
+    std::span<Byte> second{second_buf};
+
+    auto status = encode(instance, first);
+    if (status != mold::error_t::ok) {
+        printf("FAIL: %s encode: %s\n", label, mold::error_str(status));
+        return 1;
+    }
+    printf("\n%s encode: OK (%zu bytes)\n\n", label, first.size());
+    show(first);
+
+    outer_t decoded = {};
+
+    status = decode(decoded, first);
+    if (status != mold::error_t::ok) {
+        printf("FAIL: %s decode: %s\n", label, mold::error_str(status));
+        return 1;
+    }
+    status = encode(decoded, second);
+    if (status != mold::error_t::ok) {
+        printf("FAIL: %s re-encode: %s\n", label, mold::error_str(status));
+        return 1;
+    }
+    bool match = first.size() == second.size() && memcmp(first.data(), second.data(), first.size()) == 0;
+    printf("\n%s round-trip: %s (orig=%zu re-encoded=%zu)\n",
+        label, match ? "OK" : "MISMATCH", first.size(), second.size());
+    return 0;
+}
+
 int main()
 {
     uint8_t byte_buf[4096];
+    uint8_t byte_buf_check[4096];
     char text_buf[8192];
-    mold::error_t status;
+    char text_buf_check[8192];
 
 #if (MOLD_REFLECTION_JSON_ENABLED)
     printf("\n======== JSON ========\n");
+    if (run_roundtrip("JSON", make_instance(), text_buf, text_buf_check,
+        [](const outer_t& i, std::span<char>& s) { 
+            return mold::json_from(i, s, 0);
+        },
+        [](outer_t& o, std::span<char> s) {
+            std::string_view v{s.data(), s.size()};
+            return mold::json_to(o, v);
+        },
+        [](std::span<char> s) { 
+            printf("%.*s\n", int(s.size()), s.data()); 
+        }))
     {
-        static const char json_data[] = R"({
-            "null_val": null,
-            "bool_val": true,
-            "char_val": 65,
-            "size_val": 123456789,
-            "irange_val": 999,
-            "frange_val": 1234.5,
-            "empty_val": {},
-            "integers": {
-                "i8": -128, "i16": 32767, "i32": 2147483647, "i64": 9223372036854775807,
-                "u8": 255, "u16": 65535, "u32": 4294967295, "u64": 18446744073709551615,
-                "floats": { "fp16": 1.5, "fp32": 2.25, "fp64": 3.125, "native_float": 4.5, "native_double": 5.75 }
-            },
-            "string_view_val": "Hello, world!",
-            "string_val": "owned string",
-            "fixed_string": "fixed",
-            "array_u16": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-            "array_struct": [
-                { "fp16": 1.0, "fp32": 2.0, "fp64": 3.0, "native_float": 4.0, "native_double": 5.0 },
-                { "fp16": 1.5, "fp32": 2.5, "fp64": 3.5, "native_float": 4.5, "native_double": 5.5 },
-                { "fp16": 1.25, "fp32": 2.25, "fp64": 3.25, "native_float": 4.25, "native_double": 5.25 }
-            ],
-            "nested_array": [[1,2,3,4],[5,6,7,8],[9,10,11,12]],
-            "tuple_val": [42, 3.14, 2.718],
-            "vector_int": [69, 70, 71, 100],
-            "static_vector": [42, 43, 44],
-            "bytes_fixed": "3q2+78r+ur4=",
-            "uuid_val": "f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
-            "opt_int": 42,
-            "opt_struct_present": { "fp16": 1.0, "fp32": 2.0, "fp64": 3.0, "native_float": 4.0, "native_double": 5.0 },
-            "opt_string_present": "Hello Optional",
-            "opt_vector": [10, 20, 30],
-            "nul_int": 99,
-            "nul_string_absent": null,
-            "nul_string_present": "Hello Nullable",
-            "field_int_key": -7,
-            "field_neg_key": true,
-            "field_string_val": "keyed",
-            "field_array_key": 42
-        })";
-
-        std::string_view json_sv = json_data;
-        outer_t instance = {};
-
-        status = mold::json_to(instance, json_sv);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: json_to: %s\n", mold::error_str(status));
-            return 1;
-        }
-        std::span<char> text_span = text_buf;
-        
-        status = mold::json_from(instance, text_span, 0);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: json_from: %s\n", mold::error_str(status));
-            return 1;
-        }
-        printf("\njson_from OK (%zu bytes)\n", text_span.size());
-        printf("\n%.*s\n", (int) text_span.size(), text_span.data());
-
-        outer_t roundtrip = {};
-        std::string_view rt_sv = {text_span.data(), text_span.size()};
-        status = mold::json_to(roundtrip, rt_sv, true);
-        printf("\nJSON round-trip: %s\n", status == mold::error_t::ok ? "OK" : "FAIL");
+        return 1;
     }
 #endif
 
 #if (MOLD_REFLECTION_CBOR_ENABLED)
     printf("\n======== CBOR ========\n");
+    if (run_roundtrip("CBOR", make_instance(), byte_buf, byte_buf_check,
+        [](const outer_t& i, std::span<uint8_t>& s) { 
+            return mold::cbor_from(i, s); 
+        },
+        [](outer_t& o, std::span<uint8_t> s) {
+            std::span<const uint8_t> v{s.data(), s.size()};
+            return mold::cbor_to(o, v);
+        },
+        [](std::span<uint8_t> s) { 
+            mold::cbor_pretty(s, 0); 
+            printf("\n"); 
+        }))
     {
-        outer_t instance = make_instance();
-        std::span<uint8_t> byte_span = byte_buf;
-
-        status = mold::cbor_from(instance, byte_span);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: cbor_from: %s\n", mold::error_str(status));
-            return 1;
-        }
-        printf("\ncbor_from: OK (%zu bytes)\n\n", byte_span.size());
-        mold::cbor_pretty(byte_span, 0);
-        printf("\n");
-
-        outer_t decoded = {};
-        std::span<const uint8_t> cbor_in = {byte_span.data(), byte_span.size()};
-
-        status = mold::cbor_to(decoded, cbor_in);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: cbor_to: %s\n", mold::error_str(status));
-            return 1;
-        }
-        std::span<uint8_t> byte_span2 = byte_buf;
-
-        status = mold::cbor_from(decoded, byte_span2);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: cbor_from (re-encode): %s\n", mold::error_str(status));
-            return 1;
-        }
-        printf("\nCBOR round-trip: %s (orig=%zu re-encoded=%zu)\n",
-            byte_span.size() == byte_span2.size() &&
-            memcmp(byte_span.data(), byte_span2.data(), byte_span.size()) == 0 ? "OK" : "MISMATCH",
-            byte_span.size(), byte_span2.size());
+        return 1;
     }
 #endif
 
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
     printf("\n====== MSGPACK =======\n");
+    if (run_roundtrip("MessagePack", make_instance(), byte_buf, byte_buf_check,
+        [](const outer_t& i, std::span<uint8_t>& s) { 
+            return mold::msgpack_from(i, s); 
+        },
+        [](outer_t& o, std::span<uint8_t> s) {
+            std::span<const uint8_t> v{s.data(), s.size()};
+            return mold::msgpack_to(o, v);
+        },
+        [](std::span<uint8_t> s) { 
+            mold::msgpack_pretty(s, 0); 
+            printf("\n"); 
+        }))
     {
-        outer_t instance = make_instance();
-        std::span<uint8_t> byte_span = byte_buf;
-
-        status = mold::msgpack_from(instance, byte_span);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: msgpack_from: %s\n", mold::error_str(status));
-            return 1;
-        }
-        printf("\nmsgpack_from: OK (%zu bytes)\n\n", byte_span.size());
-        mold::msgpack_pretty(byte_span, 0);
-        printf("\n");
-
-        outer_t decoded = {};
-        std::span<const uint8_t> msgpack_in = {byte_span.data(), byte_span.size()};
-
-        status = mold::msgpack_to(decoded, msgpack_in);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: msgpack_to: %s\n", mold::error_str(status));
-            return 1;
-        }
-        std::span<uint8_t> byte_span2 = byte_buf;
-
-        status = mold::msgpack_from(decoded, byte_span2);
-        if (status != mold::error_t::ok) {
-            printf("FAIL: msgpack_from (re-encode): %s\n", mold::error_str(status));
-            return 1;
-        }
-        printf("\nMessagePack round-trip: %s (orig=%zu re-encoded=%zu)\n",
-            byte_span.size() == byte_span2.size() &&
-            memcmp(byte_span.data(), byte_span2.data(), byte_span.size()) == 0 ? "OK" : "MISMATCH",
-            byte_span.size(), byte_span2.size());
+        return 1;
     }
+#endif
+#if (MOLD_REFLECTION_DIAGNOSTIC_ENABLED)
+    mold::print_reflection<outer_t>();
 #endif
 }
