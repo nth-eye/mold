@@ -18,7 +18,19 @@
 namespace mold {
 namespace detail {
 
-// ANCHOR Lookup tables
+/**
+ * @brief Compile-time predicate: B is a power of two >= 2.
+ *
+ */
+template<unsigned B>
+concept is_pow2 = (B >= 2) && ((B & (B - 1)) == 0);
+
+/**
+ * @brief B has a base-specific optimal writer/parser (10 or a power of two)
+ *
+ */
+template<unsigned B>
+concept is_optimal_base = (B == 10) || is_pow2<B>;
 
 inline constexpr char digits_lower[] = "0123456789abcdefghijklmnopqrstuvwxyz";
 inline constexpr char digits_upper[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -54,16 +66,25 @@ inline constexpr uint8_t ascii_to_digit[256] = {
 };
 
 inline constexpr uint64_t pow10_table[20] = {
-    1ull,                  10ull,                100ull,
-    1000ull,               10000ull,             100000ull,
-    1000000ull,            10000000ull,          100000000ull,
-    1000000000ull,         10000000000ull,       100000000000ull,
-    1000000000000ull,      10000000000000ull,    100000000000000ull,
-    1000000000000000ull,   10000000000000000ull, 100000000000000000ull,
+    1ull,                   10ull,                100ull,
+    1000ull,                10000ull,             100000ull,
+    1000000ull,             10000000ull,          100000000ull,
+    1000000000ull,          10000000000ull,       100000000000ull,
+    1000000000000ull,       10000000000000ull,    100000000000000ull,
+    1000000000000000ull,    10000000000000000ull, 100000000000000000ull,
     1000000000000000000ull, 10000000000000000000ull,
 };
 
-// ANCHOR: Length
+/**
+ * @brief True iff `base` is a valid radix for `to_chars` / `to_integer`.
+ *
+ * @param base Base
+ * @return `true` if `base` ∈ [2, 36]
+ */
+constexpr bool valid_base(unsigned base)
+{
+    return base >= 2 && base <= 36;
+}
 
 /**
  * @brief Decimal digit count of `x`. Returns 1 for x == 0.
@@ -89,10 +110,9 @@ constexpr size_t uint_length_decimal(std::unsigned_integral auto x)
  * @param x Value
  * @return Digit count (≥ 1)
  */
-template<unsigned B, std::unsigned_integral T>
+template<unsigned B, std::unsigned_integral T> requires is_pow2<B>
 constexpr size_t uint_length_pow2(T x)
 {
-    static_assert((B & (B - 1)) == 0 && B >= 2, "B must be a power of two");
     constexpr int bits = std::countr_zero(B);
     int bw = std::bit_width(T(x | T(1)));
     return (bw + bits - 1) / bits;
@@ -107,7 +127,7 @@ constexpr size_t uint_length_pow2(T x)
  * @return Digit count (≥ 1)
  */
 template<std::unsigned_integral T>
-constexpr size_t uint_length_general(T x, unsigned base) noexcept
+constexpr size_t uint_length_general(T x, unsigned base)
 {
     size_t l = 1;
     const T b2 = T(base) * base;
@@ -157,7 +177,24 @@ constexpr auto abs_unsigned(T val)
     return U(val < 0 ? U(0) - U(val) : U(val));
 }
 
-// ANCHOR Integer -> string
+/**
+ * @brief Split an integer into unsigned magnitude and sign flag.
+ *
+ * @tparam T Integer type
+ * @param value Value
+ * @return `{|value|, value < 0}`; `negative` is always false for unsigned `T`
+ */
+template<std::integral T>
+constexpr auto magnitude(T value)
+{
+    using U = std::make_unsigned_t<T>;
+    struct result_t { U mag; bool negative; };
+    if constexpr (std::is_signed_v<T>) {
+        return result_t{ abs_unsigned(value), value < 0 };
+    } else {
+        return result_t{ U(value), false };
+    }
+}
 
 /**
  * @brief Write `val` backwards from `p` in base `B`. `p` is end-exclusive.
@@ -168,11 +205,10 @@ constexpr auto abs_unsigned(T val)
  * @param val Value to format
  * @return Pointer to first written character
  */
-template<unsigned B, bool U = false>
+template<unsigned B, bool U = false> requires is_optimal_base<B>
 constexpr auto uint_str_optimal(char* p, std::unsigned_integral auto val)
 {
-    static_assert(B > 10 || !U);
-    static_assert(B == 10 || ((B & (B - 1)) == 0 && B >= 2));
+    static_assert(B > 10 || !U, "Upper case only meaningful for bases > 10");
     if constexpr (B == 10) {
         while (val >= 100) {
             auto i = size_t(val % 100) * 2;
@@ -180,21 +216,20 @@ constexpr auto uint_str_optimal(char* p, std::unsigned_integral auto val)
             *--p = digits_100[i + 1];
             *--p = digits_100[i];
         }
-        if (val < 10) {
-            *--p = char('0' + val);
-        } else {
-            auto i = size_t(val) * 2;
-            *--p = digits_100[i + 1];
+        auto i = size_t(val) * 2;
+        *--p = digits_100[i + 1];
+        if (val >= 10) {
             *--p = digits_100[i];
         }
     } else {
         constexpr int bits = std::countr_zero(B);
         constexpr unsigned mask = B - 1;
         do {
-            if constexpr (B <= 8)
-                *--p = char('0' + (unsigned(val) & mask));
-            else
-                *--p = (U ? digits_upper : digits_lower)[unsigned(val) & mask];
+            if constexpr (B <= 8) {
+                *--p = char('0' + (val & mask));
+            } else {
+                *--p = (U ? digits_upper : digits_lower)[val & mask];
+            }
         } while (val >>= bits);
     }
     return p;
@@ -213,7 +248,7 @@ template<bool U = false>
 constexpr auto uint_str_general(char* p, std::unsigned_integral auto val, unsigned base)
 {
     do {
-        *--p = (U ? digits_upper : digits_lower)[unsigned(val % base)];
+        *--p = (U ? digits_upper : digits_lower)[val % base];
     } while (val /= base);
     return p;
 }
@@ -241,8 +276,6 @@ constexpr auto uint_str_select(char* p, std::unsigned_integral auto val, unsigne
     }
 }
 
-// ANCHOR String -> integer
-
 /**
  * @brief Skip remaining valid digits at `p` (used after overflow detection).
  *
@@ -254,15 +287,17 @@ constexpr auto uint_str_select(char* p, std::unsigned_integral auto val, unsigne
 constexpr auto skip_digits(const char* p, const char* end, unsigned base)
 {
     for (; p != end; ++p) {
-        if (ascii_to_digit[uint8_t(*p)] >= base)
+        if (ascii_to_digit[uint8_t(*p)] >= base) {
             break;
+        }
     }
     return p;
 }
 
 /**
- * @brief Parse base-`B` integer from `[p, end)` into `out`. Stops at first
- *        non-digit. Sets `overflow` if magnitude exceeds T.
+ * @brief Parse base-`B` integer from `[p, end)` into `out`. 
+ *
+ * Stops at first non-digit. Sets `overflow` if magnitude exceeds T.
  *
  * @tparam B Base (10 or power of two)
  * @tparam T Integer type
@@ -272,10 +307,9 @@ constexpr auto skip_digits(const char* p, const char* end, unsigned base)
  * @param overflow Set true if magnitude exceeds T
  * @return End pointer (one past last consumed digit, or first non-digit)
  */
-template<unsigned B, std::unsigned_integral T>
+template<unsigned B, std::unsigned_integral T> requires is_optimal_base<B>
 constexpr auto str_uint_optimal(const char* p, const char* end, T& out, bool& overflow)
 {
-    static_assert(B == 10 || ((B & (B - 1)) == 0 && B >= 2));
     overflow = false;
     T res = 0;
     if constexpr (B == 10) {
@@ -284,8 +318,9 @@ constexpr auto str_uint_optimal(const char* p, const char* end, T& out, bool& ov
         constexpr T limit_mod = limit % 10;
         for (; p != end; ++p) {
             unsigned c = unsigned(uint8_t(*p)) - unsigned('0');
-            if (c >= 10)
+            if (c >= 10) {
                 break;
+            }
             if (res > limit_div || (res == limit_div && T(c) > limit_mod)) {
                 overflow = true;
                 return skip_digits(p, end, B);
@@ -295,17 +330,17 @@ constexpr auto str_uint_optimal(const char* p, const char* end, T& out, bool& ov
     } else {
         constexpr int bits = std::countr_zero(B);
         constexpr int max_bits = std::numeric_limits<T>::digits;
-        constexpr T overflow_mask =
-            (bits >= max_bits) ? T(0) : T(~T(0) << (max_bits - bits));
+        constexpr T overflow_mask = (bits >= max_bits) ? T(0) : T(~T(0) << (max_bits - bits));
         for (; p != end; ++p) {
             uint8_t c = ascii_to_digit[uint8_t(*p)];
-            if (c >= B)
+            if (c >= B) {
                 break;
+            }
             if (res & overflow_mask) {
                 overflow = true;
                 return skip_digits(p, end, B);
             }
-            res = T((res << bits) | T(c));
+            res = (res << bits) | T(c);
         }
     }
     out = res;
@@ -332,8 +367,9 @@ constexpr auto str_uint_general(const char* p, const char* end, T& out, T base, 
     overflow = false;
     for (; p != end; ++p) {
         T c = T(ascii_to_digit[uint8_t(*p)]);
-        if (c >= base)
+        if (c >= base) {
             break;
+        }
         if (res > limit_div || (res == limit_div && c > limit_mod)) {
             overflow = true;
             return skip_digits(p, end, unsigned(base));
@@ -371,37 +407,6 @@ constexpr auto str_uint_select(const char* p, const char* end, T& out, unsigned 
 
 }
 
-// ANCHOR Public API (unsafe)
-
-/**
- * @brief Write `value` as base-`base` chars ending at `dst_end`. No checks.
- *
- * Writes backwards from `dst_end`. Caller must guarantee `base` is in [2, 36]
- * and at least `int_length(value, base)` bytes are writable below `dst_end`.
- *
- * @tparam Upper Uppercase letters for base > 10
- * @tparam T Integer type
- * @param dst_end One-past-last output pointer
- * @param value Value to format
- * @param base Base in [2, 36]
- * @return Pointer to the first written character
- */
-template<bool Upper = false, std::integral T>
-constexpr auto to_chars_unsafe(char* dst_end, T value, unsigned base = 10)
-{
-    using U = std::make_unsigned_t<T>;
-    if constexpr (std::is_signed_v<T>) {
-        if (value < 0) {
-            char* p = detail::uint_str_select<Upper>(dst_end, detail::abs_unsigned(value), base);
-            *--p = '-';
-            return p;
-        }
-    }
-    return detail::uint_str_select<Upper>(dst_end, U(value), base);
-}
-
-// ANCHOR Public API
-
 /**
  * @brief Exact char count `to_chars` would write for `value` in `base`.
  *
@@ -413,13 +418,8 @@ constexpr auto to_chars_unsafe(char* dst_end, T value, unsigned base = 10)
 template<std::integral T>
 constexpr size_t int_length(T value, unsigned base = 10)
 {
-    using U = std::make_unsigned_t<T>;
-    if constexpr (std::is_signed_v<T>) {
-        if (value < 0) {
-            return detail::uint_length(detail::abs_unsigned(value), base) + 1u;
-        }
-    }
-    return detail::uint_length(U(value), base);
+    auto m = detail::magnitude(value);
+    return detail::uint_length(m.mag, base) + size_t(m.negative);
 }
 
 /**
@@ -432,37 +432,10 @@ constexpr size_t int_length(T value, unsigned base = 10)
 template<std::integral T>
 constexpr size_t int_max_chars(unsigned base = 10)
 {
-    if constexpr (std::is_signed_v<T>) {
-        return int_length(std::numeric_limits<T>::min(), base);
-    } else {
-        return int_length(std::numeric_limits<T>::max(), base);
-    }
-}
-
-/**
- * @brief Write `value` as base-`base` chars into `dst`. Lowercase digits.
- *
- * On success `dst` is sliced past the written chars.
- *
- * @tparam T Integer type
- * @param dst Output buffer; sliced past written chars on success
- * @param value Value to format
- * @param base Base in [2, 36]
- * @return `error_t::ok` | `invalid_argument` | `unexpected_eof`
- */
-template<std::integral T>
-constexpr error_t to_chars(std::span<char>& dst, T value, unsigned base = 10)
-{
-    if (base < 2 || base > 36) {
-        return error_t::invalid_argument;
-    }
-    size_t need = int_length(value, base);
-    if (need > dst.size()) {
-        return error_t::unexpected_eof;
-    }
-    to_chars_unsafe(dst.data() + need, value, base);
-    dst = dst.subspan(need);
-    return error_t::ok;
+    constexpr T worst = std::is_signed_v<T>
+        ? std::numeric_limits<T>::min()
+        : std::numeric_limits<T>::max();
+    return int_length(worst, base);
 }
 
 /**
@@ -480,33 +453,28 @@ constexpr error_t to_chars(std::span<char>& dst, T value, unsigned base = 10)
 template<std::integral T>
 constexpr error_t to_integer(T& out, std::string_view& src, unsigned base = 10)
 {
-    if (base < 2 || base > 36) {
-        return error_t::invalid_argument;
-    }
-    if (src.empty()) {
+    using U = std::make_unsigned_t<T>;
+
+    if (src.empty() || !detail::valid_base(base)) {
         return error_t::invalid_argument;
     }
     const char* p = src.data();
     const char* end = p + src.size();
+    bool overflow = false;
     bool negative = false;
-    if (*p == '-') {
-        if constexpr (!std::is_signed_v<T>)
-            return error_t::invalid_argument;
-        else {
+    U mag = 0;
+
+    if (*p == '+') {
+        ++p;
+    } else if constexpr (std::is_signed_v<T>) {
+        if (*p == '-') {
             negative = true;
             ++p;
         }
-    } else if (*p == '+') {
-        ++p;
     }
-    if (p == end) {
-        return error_t::invalid_argument;
-    }
-    using U = std::make_unsigned_t<T>;
-    U mag = 0;
-    bool overflow = false;
     const char* digits_start = p;
     p = detail::str_uint_select(p, end, mag, base, overflow);
+
     if (p == digits_start) {
         return error_t::invalid_argument;
     }
@@ -515,22 +483,65 @@ constexpr error_t to_integer(T& out, std::string_view& src, unsigned base = 10)
     }
     if constexpr (std::is_signed_v<T>) {
         constexpr U pos_max = U(std::numeric_limits<T>::max());
-        constexpr U neg_max = U(std::numeric_limits<T>::max()) + 1u;
-        if (negative) {
-            if (mag > neg_max) {
-                return error_t::value_overflow;
-            }
-            out = T(U(0) - mag);
-        } else {
-            if (mag > pos_max) {
-                return error_t::value_overflow;
-            }
-            out = T(mag);
+        if (mag > pos_max + U(negative)) {
+            return error_t::value_overflow;
         }
+        out = negative ? T(U(0) - mag) : T(mag);
     } else {
-        out = T(mag);
+        out = mag;
     }
     src.remove_prefix(size_t(p - src.data()));
+    return error_t::ok;
+}
+
+/**
+ * @brief Write `value` as base-`base` chars ending at `dst_end`. No checks.
+ *
+ * Writes backwards from `dst_end`. Caller must guarantee `base` is in [2, 36]
+ * and at least `int_length(value, base)` bytes are writable below `dst_end`.
+ *
+ * @tparam Upper Uppercase letters for base > 10
+ * @tparam T Integer type
+ * @param dst_end One-past-last output pointer
+ * @param value Value to format
+ * @param base Base in [2, 36]
+ * @return Pointer to the first written character
+ */
+template<bool Upper = false, std::integral T>
+constexpr auto to_chars_unsafe(char* dst_end, T value, unsigned base = 10)
+{
+    auto m = detail::magnitude(value);
+    auto p = detail::uint_str_select<Upper>(dst_end, m.mag, base);
+    if (m.negative) {
+        *--p = '-';
+    }
+    return p;
+}
+
+/**
+ * @brief Write `value` as base-`base` chars into `dst`. Lowercase digits.
+ *
+ * On success `dst` is sliced past the written chars.
+ *
+ * @tparam T Integer type
+ * @param dst Output buffer; sliced past written chars on success
+ * @param value Value to format
+ * @param base Base in [2, 36]
+ * @return `error_t::ok` | `invalid_argument` | `unexpected_eof`
+ */
+template<std::integral T>
+constexpr error_t to_chars(std::span<char>& dst, T value, unsigned base = 10)
+{
+    if (!detail::valid_base(base)) {
+        return error_t::invalid_argument;
+    }
+    size_t need = int_length(value, base);
+
+    if (need > dst.size()) {
+        return error_t::unexpected_eof;
+    }
+    to_chars_unsafe(dst.data() + need, value, base);
+    dst = dst.subspan(need);
     return error_t::ok;
 }
 

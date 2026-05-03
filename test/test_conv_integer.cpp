@@ -297,6 +297,88 @@ TEST_CASE("int_max_chars covers worst case")
     CHECK(int_max_chars<uint64_t>(16)    >= 16);
 }
 
+TEST_CASE("int_length matches to_chars output")
+{
+    using mold::int_length;
+
+    // Direct values
+    CHECK(int_length(0)            == 1);   // "0"
+    CHECK(int_length(9)            == 1);
+    CHECK(int_length(10)           == 2);
+    CHECK(int_length(99)           == 2);
+    CHECK(int_length(100)          == 3);
+    CHECK(int_length(-1)           == 2);   // "-1"
+    CHECK(int_length(int8_t(-128)) == 4);   // "-128"
+    CHECK(int_length(INT64_MIN)    == 20);  // 19 digits + sign
+    CHECK(int_length(UINT64_MAX)   == 20);
+
+    // Non-decimal bases
+    CHECK(int_length(uint8_t(0xff), 16) == 2);   // "ff"
+    CHECK(int_length(uint8_t(0xff), 2)  == 8);   // "11111111"
+    CHECK(int_length(int8_t(-128),  2)  == 9);   // "-10000000"
+    CHECK(int_length(uint64_t(0),  16)  == 1);   // "0"
+
+    // Cross-check: int_length must match what to_chars actually writes
+    char buf[64];
+    int values[] = { 0, 1, -1, 42, -42, 12345, -98765, INT_MAX, INT_MIN };
+    for (int v : values) {
+        std::span<char> dst{buf};
+        auto orig = dst.size();
+        REQUIRE(mold::to_chars(dst, v) == error_t::ok);
+        CHECK(int_length(v) == orig - dst.size());
+    }
+}
+
+TEST_CASE("to_integer rejects invalid base")
+{
+    int x = 0;
+    for (unsigned b : { 0u, 1u, 37u, 100u, 1000u }) {
+        std::string_view sv = "123";
+        CHECK(to_integer(x, sv, b) == error_t::invalid_argument);
+        CHECK(sv == "123");  // src must not advance on error
+    }
+}
+
+TEST_CASE("to_integer arbitrary bases (3, 7, 36)")
+{
+    {
+        std::string_view sv = "21102";  // 2*81 + 1*27 + 1*9 + 0*3 + 2 = 200
+        int x = 0;
+        REQUIRE(parse(sv, x, 3) == error_t::ok);
+        CHECK(x == 200);
+        CHECK(sv.empty());
+    }
+    {
+        std::string_view sv = "404";  // 4*49 + 0*7 + 4 = 200
+        int x = 0;
+        REQUIRE(parse(sv, x, 7) == error_t::ok);
+        CHECK(x == 200);
+    }
+    {
+        std::string_view sv = "1z";  // 1*36 + 35 = 71
+        unsigned x = 0;
+        REQUIRE(parse(sv, x, 36) == error_t::ok);
+        CHECK(x == 71u);
+    }
+    {
+        std::string_view sv = "1Z";  // uppercase accepted
+        unsigned x = 0;
+        REQUIRE(parse(sv, x, 36) == error_t::ok);
+        CHECK(x == 71u);
+    }
+    {
+        // Round-trip via to_chars(base=7) → to_integer(base=7)
+        char buf[16];
+        std::span<char> dst = buf;
+        auto orig = dst.size();
+        REQUIRE(to_chars(dst, -12345, 7) == error_t::ok);
+        std::string_view sv{buf, orig - dst.size()};
+        int x = 0;
+        REQUIRE(parse(sv, x, 7) == error_t::ok);
+        CHECK(x == -12345);
+    }
+}
+
 // --------------------------------------------------------------------
 // Compile-time evaluation
 // --------------------------------------------------------------------
