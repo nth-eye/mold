@@ -18,27 +18,7 @@
 #include <span>
 #include <concepts>
 #include "mold/util/error.h"
-
-// xjb is vendored as-is. Suppress its warnings at the include site so the
-// surrounding mold build stays clean.
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunused-variable"
-#pragma clang diagnostic ignored "-Wunused-parameter"
-#pragma clang diagnostic ignored "-Wsign-compare"
-#pragma clang diagnostic ignored "-Wc++23-extensions"
-#elif defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-variable"
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
-#endif
 #include "mold/conv/xjb64/impl.h"
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#elif defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 
 namespace mold {
 
@@ -68,9 +48,8 @@ constexpr size_t float_max_chars()
 
 /**
  * @brief Write `value` as shortest round-trip decimal chars starting at `dst`.
- *        No checks.
- *
- * Writes forwards from `dst`. Caller must guarantee at least
+ *        
+ * No checks. Writes forwards from `dst`. Caller must guarantee at least
  * `float_max_chars<T>()` bytes are writable from `dst`.
  *
  * @tparam T `float` or `double`
@@ -83,9 +62,9 @@ constexpr auto to_chars_unsafe(char* dst, T value)
 {
     static_assert(sizeof(T) == 4 || sizeof(T) == 8, "Only float and double are supported");
     if constexpr (sizeof(T) == 8) {
-        return xjb_cx_comp::xjb64_comp(value, dst);
+        return xjb_cx::xjb64_comp(value, dst);
     } else {
-        return xjb_cx_comp::xjb32_comp(value, dst);
+        return xjb_cx::xjb32_comp(value, dst);
     }
 }
 
