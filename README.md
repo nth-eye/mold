@@ -248,7 +248,8 @@ mold::error_t mold::msgpack_pretty(std::span<const uint8_t> msgpack, int indent 
 |----------------------------|------------------------------------------|--------------------------------|--------------------------------|
 | `mold::null_t`             | `null`                                   | null                           | nil                            |
 | `mold::uuid_t`             | `"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"` | 16-byte binary                 | 16-byte bin                    |
-| `mold::bytes_view_t`       | base64 string (zero-copy decode)         | byte string (zero-copy)        | bin (zero-copy)                |
+| `mold::bytes_view_t`       | base64 string (emit only)                | byte string (zero-copy read)   | bin (zero-copy read)           |
+| `mold::bytes_buffer_t`     | base64 string (caller buffer)            | byte string (copied to buffer) | bin (copied to buffer)         |
 | `mold::bytes_t<N>`         | base64 string                            | byte string                    | bin                            |
 | `mold::string_t<N>`        | string (fixed-capacity)                  | text string (fixed-capacity)   | str (fixed-capacity)           |
 | `mold::nullable_t<T>`      | value or `null`                          | value or null                  | value or nil                   |
@@ -257,6 +258,8 @@ mold::error_t mold::msgpack_pretty(std::span<const uint8_t> msgpack, int indent 
 | `mold::frange_t<Min, Max>` | number (range-checked)                   | float (range-checked)          | float (range-checked)          |
 | `mold::float16_t`          | number                                   | float16                        | float32                        |
 | `mold::field_t<Key, T>`    | stringified `Key` (FK on); member name (FK off) | uses `Key` as map key          | uses `Key` as map key          |
+
+`mold::bytes_view_t` is a convenience alias for `std::span<const uint8_t>`.
 
 ## Usage examples
 

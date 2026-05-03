@@ -164,14 +164,14 @@ TEST_CASE("bytes_t empty payload round-trip")
 }
 
 // ---------------------------------------------------------------
-// bytes_view_t with writable buffer tests
+// bytes_view_t / bytes_buffer_t tests
 // ---------------------------------------------------------------
 
-TEST_CASE("bytes_view_t JSON round-trip with writable buffer")
+TEST_CASE("bytes_view_t JSON emit and bytes_buffer_t JSON read")
 {
     uint8_t raw[] = {0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe};
 
-    // Emit from a read-only view
+    // Emit from a read-only byte span.
     view_packet_t pkt = {
         .payload = mold::bytes_view_t(raw, sizeof(raw)),
         .seq = 99,
@@ -184,9 +184,9 @@ TEST_CASE("bytes_view_t JSON round-trip with writable buffer")
     std::string_view sv = {text.data(), text.size()};
     CHECK(sv.find("3q2+78r+") != std::string_view::npos);
 
-    // Decode into a writable view
+    // Decode into caller-owned writable storage.
     uint8_t decode_buf[64];
-    view_packet_t decoded = {
+    buffer_packet_t decoded = {
         .payload = std::span<uint8_t>(decode_buf),
         .seq = 0,
     };
@@ -196,7 +196,27 @@ TEST_CASE("bytes_view_t JSON round-trip with writable buffer")
     CHECK(decoded.seq == 99);
 }
 
-TEST_CASE("bytes_view_t CBOR round-trip with writable buffer")
+TEST_CASE("bytes_view_t CBOR zero-copy read")
+{
+    uint8_t raw[] = {0x01, 0x02, 0x03, 0x04, 0x05};
+    view_packet_t pkt = {
+        .payload = mold::bytes_view_t(raw, sizeof(raw)),
+        .seq = 7,
+    };
+
+    uint8_t cbor_buf[256];
+    std::span<uint8_t> bytes = cbor_buf;
+    REQUIRE(mold::cbor_from(pkt, bytes) == mold::error_t::ok);
+
+    view_packet_t decoded = {};
+    std::span<const uint8_t> cbor_in = {bytes.data(), bytes.size()};
+    REQUIRE(mold::cbor_to(decoded, cbor_in) == mold::error_t::ok);
+    CHECK(decoded.payload.size() == sizeof(raw));
+    CHECK(memcmp(decoded.payload.data(), raw, sizeof(raw)) == 0);
+    CHECK(decoded.seq == 7);
+}
+
+TEST_CASE("bytes_buffer_t CBOR read copies into writable buffer")
 {
     uint8_t raw[] = {0x01, 0x02, 0x03, 0x04, 0x05};
     view_packet_t pkt = {
@@ -209,7 +229,7 @@ TEST_CASE("bytes_view_t CBOR round-trip with writable buffer")
     REQUIRE(mold::cbor_from(pkt, bytes) == mold::error_t::ok);
 
     uint8_t decode_buf[64];
-    view_packet_t decoded = {
+    buffer_packet_t decoded = {
         .payload = std::span<uint8_t>(decode_buf),
         .seq = 0,
     };
@@ -220,11 +240,11 @@ TEST_CASE("bytes_view_t CBOR round-trip with writable buffer")
     CHECK(decoded.seq == 7);
 }
 
-TEST_CASE("bytes_view_t JSON read fails without capacity")
+TEST_CASE("bytes_view_t JSON read fails because it has no writable storage")
 {
     static const char json[] = R"({"payload": "AQID", "seq": 1})";
     std::string_view sv = json;
 
-    view_packet_t decoded = {}; // no buffer → cap=0
+    view_packet_t decoded = {};
     CHECK(mold::json_to(decoded, sv) == mold::error_t::handler_failure);
 }

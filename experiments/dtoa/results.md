@@ -1,0 +1,437 @@
+# dtoa shootout — results
+
+## Hardware / toolchain
+
+| Field        | Value                                        |
+|--------------|----------------------------------------------|
+| CPU          | __Apple M4 Pro__                             |
+| OS           | macOS 26.4.1 (Darwin 25.4.0), arm64          |
+| Compiler     | Apple clang 21.0.0 (`Apple clang-2100.0.123.102`) |
+| Build flags  | `-O2 -DNDEBUG -fno-rtti -std=c++20`          |
+| SIMD knobs   | `XJB_USE_SIMD=0`, `USE_NEON_SSE2=0` (xjb explicit intrinsics off) |
+
+The numbers below were stable across runs (median stddev ≈ 0.1 ns/call).
+
+## Correctness
+
+A separate test driver (`dtoa_test`, see [test.cpp](test.cpp)) runs four
+verification layers; results below are from M4 Pro / clang 21.
+
+### 1. Round-trip — 10 million doubles + 54 edge cases
+
+Every output, parsed via `std::strtod`, must equal the source bit-for-bit.
+
+| Implementation     | Failures (of 10 000 054) |
+|--------------------|------------------------:|
+| dragonbox-full     |                       0 |
+| dragonbox-compact  |                       0 |
+| xjb64-full         |                       0 |
+| xjb64-compressed   |                       0 |
+| schubfach-mini     |                       0 |
+
+### 2. Round-trip — 1 million floats + 12 edge cases
+
+| Implementation     | Failures (of 1 000 012) |
+|--------------------|------------------------:|
+| dragonbox-full     |                       0 |
+| dragonbox-compact  |                       0 |
+| xjb32-full         |                       0 |
+| xjb32-compressed   |                       0 |
+
+### 3. Cross-implementation agreement — 10 million doubles
+
+For every input, parsing each of the five implementations' outputs back
+to a double via `std::strtod` must yield the same `double` across all
+implementations. Catches "impl-A and impl-B emit decimal strings that
+round to different values."
+
+| Disagreements |
+|--------------:|
+|             0 |
+
+### 4. Exhaustive float — all 2³² bit patterns
+
+Every IEEE-754 `binary32` value in turn (4 294 967 296 inputs total),
+including all subnormals and the full normal range. Inf/NaN skipped per
+IEEE convention.
+
+| Implementation     | Round-trip fails of 4.29 G | Time   |
+|--------------------|-------------------------:|-------:|
+| dragonbox-full     |                        0 | 120.4 s |
+| dragonbox-compact  |                        0 | 129.1 s |
+| xjb32-full         |                        0 | 102.9 s |
+| xjb32-compressed   |                        0 | 117.4 s |
+
+(`schubfach-mini` has no `float` API and was skipped.)
+
+__All five implementations pass all correctness layers cleanly.__ For
+xjb specifically, the exhaustive float test exercises every possible
+float input — finding any bug there would mean the algorithm is wrong
+on at least one of those 4.3 billion specific bit patterns, and we
+don't see one.
+
+This is a strong empirical correctness signal but not the same as
+formal proof. See "Production deployments and correctness pedigree"
+below for the qualitative differences between implementations.
+
+## Throughput (ns per `double` conversion)
+
+Lower is better. Dataset was held identical across implementations.
+
+| Implementation     | min   | median | mean  | stddev |
+|--------------------|------:|-------:|------:|-------:|
+| __xjb64-full__     |  6.73 |   6.81 |  6.81 |   0.05 |
+| __xjb64-compressed__ | 11.80 | 11.93 | 11.92 |   0.07 |
+| __dragonbox-full__ | 17.03 |  17.12 | 17.27 |   0.31 |
+| __dragonbox-compact__ | 19.80 | 19.95 | 19.96 |   0.11 |
+| __schubfach-mini__ | 24.20 |  24.33 | 24.35 |   0.08 |
+
+xjb64-full's 6.81 ns is __genuine scalar__ — passing
+`-fno-vectorize -fno-slp-vectorize` (`-DDTOA_NO_VECTORIZE=ON`) leaves
+the number essentially unchanged (6.78 ns). That's the "branchless
+multi-step" engineering paying off. xjb's compressed-table variant
+loses ~5 ns to the extra indirection but is still faster than
+Dragonbox.
+
+For cross-reference: Champagne-Gareau et al. (Wiley SP&E 2026) reported
+M4-class numbers of __7.7–12 ns__ for Dragonbox and __7.2–14 ns__ for
+the Schubfach reference, which is the same band our Dragonbox-full lands
+in (17.12 ns median). The 5-ish-ns offset between their numbers and
+ours is likely the cost of going through `to_chars_n` (with its policy
+dispatch) versus the bare `to_decimal` core measured in the review.
+
+## Binary footprint
+
+Per-implementation rodata extracted from the linked `dtoa_bench`
+binary's symbol table (`nm`-derived). Sizes are rounded to the byte.
+
+| Symbol                                                                 | Bytes | Owner                |
+|------------------------------------------------------------------------|------:|----------------------|
+| `xjb` `double_table` (full)                                            | 17 728 | xjb64-full           |
+| Dragonbox `cache_holder<double>::cache` (full)                         |  9 904 | dragonbox-full       |
+| Schubfach-mini `pow10_significands`                                    |  9 872 | schubfach-mini       |
+| (anonymous-namespace) `pow10` helper                                   |  4 496 | schubfach-mini       |
+| Dragonbox `compressed_cache_holder<double>::cache`                     |    368 | dragonbox-compact    |
+| `xjb_comp::xjb64_comp` `pow10_base_and_pow5_rlz`                       |    368 | xjb64-compressed     |
+| Dragonbox `radix_100_head_table`                                       |    232 | dragonbox (both)     |
+| Dragonbox `compressed_cache_holder<double>::pow5_table`                |    216 | dragonbox-compact    |
+| Dragonbox `radix_100_table`                                            |    200 | dragonbox (both)     |
+| `xjb` `constants_double`                                               |    168 | xjb (both)           |
+
+Roll-up by implementation, double-precision only:
+
+| Implementation     | Cache table | Auxiliary tables    | __Total rodata__ |
+|--------------------|------------:|--------------------:|-----------------:|
+| xjb64-full         | 17 728      | 168                 | __17 896 B__     |
+| schubfach-mini     |  9 872      | 4 496               | __14 368 B__     |
+| dragonbox-full     |  9 904      | 432 (radix-100)     | __10 336 B__     |
+| dragonbox-compact  |    584 (368 + 216) | 432 (radix-100) | __1 016 B__       |
+| xjb64-compressed   |    368      | 168                 | __536 B__        |
+
+Per-public-function code size (entry point only — does not include
+transitive callees that may be shared/inlined elsewhere):
+
+| Public function                          | Bytes |
+|------------------------------------------|------:|
+| `jkj::dragonbox::detail::to_chars<double>` | 1 896 |
+| `xjb_comp::xjb64_comp(double, char*)`    | 1 472 |
+| `xjb_ftoa(double, char*)`                |   956 |
+| `schubfach::dtoa(double, char*)`         |   576 |
+
+These are __not__ the full `.text` cost of choosing each algorithm —
+each implementation pulls in supporting helpers, and Dragonbox in
+particular has a lot of inline-instantiated machinery that lands
+elsewhere. To get a true "this is the cost if I only use Dragonbox" or
+"only xjb-compressed" number you'd link separate binaries; the
+single-binary symbol-table approach above understates the per-impl
+total. As a sanity bound, the full `dtoa_bench` binary's `__TEXT __text`
+is 15 724 B for all five implementations together, so a rough upper
+bound for any individual one is ~3 000 B of its own code (less if it
+shares helpers, more if shared helpers wouldn't be otherwise needed).
+
+## Comparison vs. published numbers
+
+| Source                                      | Dragonbox-full | xjb64-full | Schubfach-mini |
+|---------------------------------------------|---------------:|-----------:|---------------:|
+| __This run, M4 Pro__                        | 17.12 ns       | 6.81 ns    | 24.33 ns       |
+| dtoa-benchmark on M1 Pro (xjb's README)     | 28.95 ns (full cache) | 6.99 ns | 24.72 ns |
+| Champagne-Gareau et al. M4 (`to_decimal` only) | 7.7–12 ns   | not measured | 7.2–14 ns (Schubfach reference) |
+
+Our M4 numbers are higher than the academic review for two reasons:
+(1) we measure the `to_chars_n` boundary, including string-emission and
+buffer-copy steps; the review measures `to_decimal` (just the math
+core), which is roughly half the work; (2) we run on `m4 Pro`, not the
+`M4 Max` they used. The relative ordering matches.
+
+Our xjb64-full at 6.81 ns matches the M1 published number (6.99 ns)
+very closely — we expected M4 to be faster than M1, and it is, by ~3 %.
+That's consistent with xjb's claim that the algorithm is doing ~1 mul
+in the hot path; clock-to-clock across generations.
+
+## Headline trade-offs (sorted by primary axis)
+
+__Smallest table:__
+
+```
+xjb64-compressed (536 B) ≪ dragonbox-compact (1 016 B) ≪ dragonbox-full (10 KB) ≈ schubfach-mini (14 KB) ≪ xjb64-full (18 KB)
+```
+
+__Fastest:__
+
+```
+xjb64-full (6.8 ns) ≪ xjb64-compressed (11.9 ns) ≪ dragonbox-full (17.1 ns) ≪ dragonbox-compact (20.0 ns) ≪ schubfach-mini (24.3 ns)
+```
+
+__Smallest source:__
+
+```
+schubfach-mini (~880 LOC, table inlined) ≪ dragonbox-compact (single TU + header pulls in a lot) ≈ xjb-compressed (~1 270 LOC) ≪ xjb-full (~1 510 LOC)
+```
+
+## xjb-constexpr — local fork that adds compile-time evaluation
+
+The original xjb-compressed has heavy `memcpy` + inline-asm + `static const`
+patterns that block `constexpr`. We forked it under
+[third_party/xjb_constexpr/](third_party/xjb_constexpr/) and patched it
+to be constexpr-evaluable. Result: __compile-time evaluation works, and
+the runtime hot path is essentially unaffected__.
+
+### Patches applied
+
+| Site                                | Original                                  | Patched                                                     |
+|-------------------------------------|-------------------------------------------|-------------------------------------------------------------|
+| Function-level `static inline`      | runtime-only                              | `static inline constexpr` on every helper in the call graph |
+| `memcpy(&u64, &double_val, 8)`      | bit-cast via memcpy                       | `std::bit_cast<uint64_t>(double_val)`                       |
+| `memcpy(buf, &u64_val, 8)`          | host-byte-order store                     | `xjb_cx::store_u64_host` — `if !is_constant_evaluated` branches to memcpy at runtime, byte loop at compile time |
+| `memcpy(buf, "literal", N)`         | string-literal write                      | `xjb_cx::cmemcpy` — same dual branch                        |
+| `memmove(buf, ..., 16)`             | overlapping move                          | `xjb_cx::cmemmove` — same dual branch                       |
+| `asm("" : "+r"(reg))`               | register-residency hint                   | `xjb_cx::asm_keep_in_register` — `if !is_constant_evaluated` keeps the asm at runtime, no-op at compile time |
+| `static const u64 lut[…]` (in fn)   | runtime-init local array                  | `static constexpr` (C++23 standard, C++20 extension)        |
+| `is_little_endian` (runtime probe)  | `*(char*)&n == 1`                          | `std::endian::native == std::endian::little` (constexpr)    |
+| `__builtin_clzll(0)` / `ctzll(0)`   | UB but ignored downstream                 | early-return 64 — keeps constexpr eval safe                 |
+
+The constexpr fork uses `if (std::is_constant_evaluated())` (C++20) to
+keep the runtime path bit-identical to the original. At runtime the
+compiler picks the asm/memcpy branch; at compile time it picks the
+byte-loop branch. Same behaviour, different codegen.
+
+### Results
+
+__Compile-time evaluation works__ (probed by [test_constexpr.cpp](test_constexpr.cpp)):
+
+```
+dragonbox-full    constexpr OK -> "3.14E0"
+dragonbox-compact constexpr OK -> "3.14E0"
+xjb-constexpr     constexpr OK -> "3.14"
+```
+
+__Runtime correctness__ — passes all 10 M-double round-trip + cross-impl
+agreement tests on the M4 Pro alongside the original implementations:
+
+```
+| xjb64-constexpr    |        0 |  (round-trip failures)
+| Disagreements: 0    (vs all four other impls)
+```
+
+__Runtime throughput__ on M4 Pro — within 1 % of the original:
+
+| Impl              | min ns | median ns | mean ns |
+|-------------------|------:|---------:|--------:|
+| xjb64-compressed  | 11.79 |    11.88 |   11.91 |
+| __xjb64-constexpr__   | 11.85 |    11.94 |   11.95 |
+
+The 0.06 ns gap is well inside the run-to-run noise (stddev 0.07–0.08 ns
+for both). Effectively zero perf cost for the constexpr capability.
+
+### Build requirement
+
+Bumped to C++23 (`-std=c++23` / `-std=c++2b`). Apple clang 21 supports
+this. The single C++23-specific feature used is `static constexpr`
+inside a constexpr function body — clang accepts it as a __C++20 extension
+with `-Wno-c++23-extensions`__, so a strict-C++20 build is also possible
+by suppressing that warning.
+
+### Float path
+
+`xjb_cx_comp::xjb32_comp(float, char*)` is patched to the same standard
+as the double path. Compile-time evaluation:
+
+```
+xjb-constexpr     (double)  constexpr OK -> "3.14"
+xjb-constexpr     (float)   constexpr OK -> "3.14"
+```
+
+Runtime correctness: __passes the exhaustive 2³² float test (0 of 4.29 G
+fails)__ alongside dragonbox and the original xjb32-compressed.
+
+| Implementation     | Exhaustive 2³² fails | Time     |
+|--------------------|---------------------:|---------:|
+| dragonbox-full     |                    0 | 119.5 s  |
+| dragonbox-compact  |                    0 | 127.5 s  |
+| xjb32-full         |                    0 | 105.7 s  |
+| xjb32-compressed   |                    0 | 118.7 s  |
+| __xjb32-constexpr__ |                   0 | __120.8 s__ |
+
+Float-side runtime is ~1.7 % slower than the original — the only
+non-trivial patch was the `(char *)pow10_base_table_pow5` byte-cast read,
+which became arithmetic extraction (`u64 word = table[5+...]; u32 lo =
+word; u32 hi = word >> 32`). The compiler's job is harder there but the
+delta is well inside acceptable.
+
+Float-path patches added beyond the double path:
+
+- `static constexpr u64 pow10_base_table_pow5[…]` (was `static const`)
+- `xjb_cx::float_bits(v)` for `memcpy(&u32, &float, 4)`
+- Arithmetic extraction for the table-byte reads (replacing
+  `memcpy(&pow5_base, char*-cast-pointer, 4)`)
+- `xjb_cx::store_u32_host` / `xjb_cx::store_u64_host` /
+  `xjb_cx::cmemmove` / `xjb_cx::load_u64_host` for the buffer
+  manipulation tail
+- `constexpr` on `to_ascii8_xjb_comp`, `compute_float_dec_sig_len_xjb_comp`
+
+### Caveats
+
+1. __Local fork__: any upstream xjb update has to be re-merged manually.
+   The patches are mechanical (~25 sites of substitution across the two
+   paths), but they're not zero maintenance.
+
+2. __Used in production by no one__. The original xjb's only known
+   real-world deployment is ssrJSON beta. Adding a local constexpr
+   fork on top doesn't increase the algorithm's pedigree; it only
+   adds compile-time ergonomics on a still-research-stage codebase.
+
+### Recommendation
+
+If mold pursues compile-time JSON `field_t<>` key stringification:
+
+- __Dragonbox-compact__ remains the safest pick (constexpr-clean
+  upstream, production-hardened, ~1 KB rodata).
+- __xjb-constexpr__ is now also a viable pick (local 1.5 KLOC fork,
+  constexpr-clean, 536 B rodata, 1.7× faster than Dragonbox-compact at
+  runtime). The cost is the local-fork maintenance burden against an
+  already-research-stage upstream. Not recommended unless the speed/size
+  difference is measurably load-bearing in your specific use case.
+
+## Constexpr compatibility
+
+For mold's use case it matters whether each implementation can run at
+compile time — e.g., to stringify a `field_t<3.14, T>` key. The probe
+in [test_constexpr.cpp](test_constexpr.cpp) forces compile-time
+evaluation by initialising a `static constexpr std::array` from each
+implementation's output; if the impl isn't constexpr-compatible, the
+build fails.
+
+| Implementation     | Constexpr-OK upstream? | What would need to change |
+|--------------------|:-----------------------|---------------------------|
+| dragonbox-full     | __yes__                | nothing — `JKJ_CONSTEXPR20` annotations already cover the call graph |
+| dragonbox-compact  | __yes__                | nothing — same as above |
+| schubfach-mini     | no                     | header doesn't declare `dtoa` as `constexpr`; internals use 3 × `memcpy` (pre-C++23 blocker). Adding the qualifier + replacing memcpy with `std::bit_cast` / byte loops is a small patch (~880 LOC source) |
+| xjb full           | no                     | __4__ inline-asm sites, __55__ `memcpy`/`memmove`, __4__ `throw` table sanity checks. ~50 sites of invasive patching |
+| xjb compressed     | no                     | __3__ inline-asm sites, __43__ `memcpy`/`memmove`. ~50 sites of invasive patching — __actually done in `third_party/xjb_constexpr/`, see "xjb-constexpr" section below__ |
+
+The inline-asm sites are usually `asm("" : "+r"(reg))` no-op barriers
+that hint to the compiler to keep a constant in a register; they're
+codegen quality, not correctness. They could be guarded with
+`if (!std::is_constant_evaluated())` to skip at compile time.
+
+The `memcpy` sites in xjb are mostly load/store of small structs and
+fixed-byte string literals (e.g., `memcpy(buf, "inf\0\0\0\0", 4)`).
+Each one is mechanically replaceable with `std::bit_cast` (typed
+loads) or a constexpr byte-by-byte copy helper (string literals), but
+the sheer count means it's a ~2–4 hour fork-and-maintain task per file.
+
+Upstream xjb shows __no signs of pursuing constexpr__ — the comments
+and codegen style suggest the author optimised heavily for runtime
+ILP rather than compile-time evaluation.
+
+__For mold__: if you want compile-time use (constant `field_t` key
+stringification, schema-time precomputation), Dragonbox is the only
+candidate that works without local modifications.
+
+## Production deployments and correctness pedigree
+
+The performance numbers are real, but they're not the only axis. For an
+embedded JSON library that has to be trusted, _how thoroughly verified_
+matters as much as _how fast_.
+
+| Algorithm   | Mathematical proof / formal verification | Used in production by |
+|-------------|------------------------------------------|------------------------|
+| __Schubfach__ | Giulietti's paper has a worked-out proof; sections 2–10 of "The Schubfach way to render doubles" were checked end-to-end with the __ACL2 theorem prover__ ([Nadezhin's verify-todec project](https://github.com/nadezhin/verify-todec)) | __OpenJDK__ — `java.lang.Double.toString` since [JDK-4511638](https://bugs.openjdk.org/browse/JDK-4511638) integration (2021); also `java.text.DecimalFormat` |
+| __Dragonbox__ | Mathematical proof in [Jeon's paper](https://github.com/jk-jeon/dragonbox/blob/master/other_files/Dragonbox.pdf); "confirmed correct round-trip for all possible IEEE-754 binary32 floats" via Jeon's own exhaustive testing | __{fmt} library__ (the entire C++ formatting ecosystem); __Nim__ stdlib's `std/private/dragonbox`; Rust `dragonbox` crate; many JSON libraries |
+| __Ryū__ | PLDI 2018 paper with proof, exhaustive float testing | __libc++__ (Apple/LLVM); __libstdc++__ (GCC) — both `std::to_chars`; Go runtime; V8 |
+| __Teju Jagua__ | Mathematical arguments in Cassio's papers and the GCC RFC | Pending — RFC for libstdc++ (Aug 2024), not merged as of mid-2026 |
+| __yy__ (yyjson) | Inherits Schubfach's correctness; yyjson has its own extensive CI | yyjson library (most-deployed C JSON library); Python/Go/many bindings |
+| __Schubfach-mini__ (Zverovich) | New (Nov 2025); inherits Schubfach's correctness; under review for {fmt} integration | {fmt} pending |
+| __xjb__ | Schubfach derivative; the [xjb preprint](https://www.preprints.org/manuscript/202511.1698) is __unrefereed__ (preprints.org "v2", awaiting MDPI publication); the xjb-specific optimisations have no independent formal proof | __ssrJSON__ — a 37-star, self-described "__beta__" Python JSON library; jsoniter-scala __cites it as inspiration only__, doesn't use it at runtime |
+| __Żmij__ | New (Nov 2025); Schubfach-derivative + SIMD; under review for {fmt} integration | {fmt} pending |
+
+The pedigree gap between __Dragonbox__ and __xjb__ is real:
+
+- Dragonbox: peer-reviewed paper, exhaustive-float CI, in production in
+  the most-deployed C++ formatting library and at least one major
+  language stdlib. Bugs have shown up and been fixed under the kind of
+  scrutiny that catches things.
+- xjb: clean derivation from Schubfach, plausible algorithmic claims,
+  one preprint awaiting peer review, deployed in one beta library. The
+  algorithm probably __is__ correct (Schubfach inheritance is solid),
+  but the surface area for an unknown bug is larger than for Dragonbox
+  or for the OpenJDK Schubfach implementation.
+
+For mold specifically: when you ship code for embedded targets, "this
+algorithm has the same level of trust as my libc" is a real value.
+Dragonbox-compact and the OpenJDK Schubfach lineage clear that bar.
+xjb-compressed __doesn't, yet__.
+
+## What this means for mold
+
+The two implementations that meet your "table under 1 KB" criterion
+both work and pass round-trip:
+
+- __xjb64-compressed__ at __536 B__ rodata, __11.9 ns__ — the only
+  implementation that delivers Dragonbox-class throughput in a sub-1 KB
+  table footprint. Apache-2.0. Ships with explicit JSON-shaped output
+  format.
+- __dragonbox-compact__ at __1 016 B__ rodata (cache + pow5 + digit
+  pairs), __20.0 ns__ — slower and roughly twice the rodata, but the
+  most-deployed and most-reviewed code in this set. Apache-2.0.
+
+If __pure throughput__ trumps table size, `xjb64-full` is in a class of
+its own (6.8 ns) but at 18 KB rodata it doesn't fit mold's profile.
+
+`schubfach-mini` is the slowest of the five and its rodata footprint is
+14 KB once you count the auxiliary `pow10` helper. Its win was
+supposed to be source-line simplicity for embedded auditing, and
+`schubfach.cc` at 880 LOC is the smallest implementation in the set —
+but the speed and table cost mean it's not the right pick if you
+already have the audit budget for one of the others.
+
+__Recommendation for mold__: __dragonbox-compact__.
+
+The earlier provisional pick of xjb64-compressed was based purely on
+performance and rodata size. After researching production status and
+formal verification, the picture changed:
+
+- xjb's win on performance / table size is __real__ (1.7× / 1.9× over
+  dragonbox-compact, see above) and our 10 M-double round-trip,
+  cross-implementation agreement, and exhaustive 2³² (= 4.29 G) float
+  tests on M4 Pro found __zero correctness failures__ at any layer.
+- But xjb's pedigree is __ssrJSON beta + algorithm preprint + jsoniter
+  citation__. Dragonbox has __{fmt}, Nim stdlib, Rust__, plus
+  exhaustive-float CI in jk-jeon's repo since 2020.
+
+For an embedded JSON library that someone has to trust on a sensor
+board they can't easily reflash, the saved 480 B of rodata and 8 ns
+per double don't outweigh five years of production-hardening across
+many languages and platforms. Dragonbox-compact is the safer pick.
+
+__If you want xjb-compressed anyway__, our exhaustive float test
+demonstrates it's correct on 100 % of the 2^32 float values, and the
+compact-cache rodata footprint is the smallest in the field. It's a
+reasonable choice if performance trumps lineage. Note the constexpr
+caveat: xjb is not compile-time-evaluable upstream and forking to add
+constexpr support is ~50 sites of patching per file.
+
+__Dragonbox-compact__ is the only candidate that works in `constexpr`
+contexts without modification. If mold wants to stringify `field_t`
+keys at compile time, this single fact pushes Dragonbox from "safer
+but slower" to "the only viable choice."

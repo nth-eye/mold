@@ -35,6 +35,7 @@ enum class error_t : uint8_t {
     type_mismatch_primitive,    ///< Primitive type mismatch (string vs number, etc.).
     array_size_mismatch,        ///< Array/tuple element count mismatch.
     trailing_data,              ///< Trailing bytes/characters after valid data.
+    value_overflow,             ///< Numeric value out of representable range for the target type.
     // JSON-specific errors
     invalid_literal,            ///< Invalid literal keyword (true/false/null).
     invalid_unicode,            ///< Invalid unicode escape sequence.
@@ -71,6 +72,7 @@ constexpr const char* error_str(error_t e)
         case error_t::type_mismatch_primitive:  return "type_mismatch_primitive";
         case error_t::array_size_mismatch:      return "array_size_mismatch";
         case error_t::trailing_data:            return "trailing_data";
+        case error_t::value_overflow:           return "value_overflow";
         // JSON-specific
         case error_t::invalid_literal:          return "invalid_literal";
         case error_t::invalid_unicode:          return "invalid_unicode";

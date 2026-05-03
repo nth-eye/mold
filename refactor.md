@@ -203,6 +203,7 @@ the Codex pass, and the Frame 3 merge, the breakdown is:
 | 13 | Single-handler `reflection_t` (descriptor extraction) | Frame 3 merge (`bd5734d`) |
 | 14 | Shrink `parse_frame_t` 56 B → 32 B | Batch P14 (`4f652f0`) |
 | 16 | MsgPack indefinite-length plumbing | Dropped — investigation showed there was nothing to dedupe |
+| 18 | Split borrowed bytes from writable byte buffers | Local follow-up (uncommitted) |
 | 20 | Collapse `parse_state_t` to `bool post_item` | Batch P20 (`475d841`) |
 | 21 | `MOLD_TRY` identifier shadowing | Codex pass (`27fb83e`) |
 
@@ -226,7 +227,6 @@ original list, but it's the single biggest binary win achieved (−2412 B).
 | 9 | Replace `vsnprintf`-based number formatting with `itoa` + Grisu2/Errol4-lite `dtoa` | __5–15 KB `.text`__ on Cortex-M with newlib; drops libc printf dependency | Large (correct `dtoa` is genuinely hard) |
 | 10 | `%g` round-trip (`%.17g` / `%.9g`) | Trivial in isolation; subsumed if #9 lands | Trivial |
 | 11 | Compile-time perfect hash for `find_member` | Only relevant for >16-field structs | Medium |
-| 18 | Split `bytes_view_t` into read/write types (drop `cap==0` sentinel) | API clarity; user-visible breaking change | Small |
 | 19 | `vector_t` STL-grade size — extract minimal `static_vector<T,N>` for internal use | Compile-time only; zero binary impact | Medium |
 | 22 | Cleanup tied to #7 | N/A standalone |  |
 
@@ -250,6 +250,41 @@ behaviour but tighten the result. None affects measurements meaningfully.
 | `0a38644` | `refactor(field)`: consolidate field-keys infrastructure across formats | Source-only; zero behavioural change |
 | `184e1d0` | `feat(refl)`: JSON `field_t<>` keys + diagnostic-flag consolidation (this commit) | JSON wire keys for `field_t<>` are now stringified `Key`; reflection grew `m.json_key` / `m.diag_name` / `m.type_name`; consolidated `SIZE_ENABLED` + `TYPE_NAME_ENABLED` + `DIAG_NAME_ENABLED` into single `MOLD_REFLECTION_DIAGNOSTIC_ENABLED`; latent `TYPE_NAME=true` build bug fixed; tests 147 / 703 |
 
+### Point 18 — split borrowed byte views from writable byte buffers
+
+Local follow-up, not committed yet. The old `bytes_view_t` mixed two
+different states in one 24 B object:
+
+- borrowed read-only bytes / zero-copy CBOR+MessagePack input (`cap == 0`);
+- caller-owned writable decode target (`ptr`, `len`, `cap`).
+
+That sentinel is gone. The new shape is:
+
+- `bytes_view_t = std::span<const uint8_t>` — convenience alias for borrowed
+  read-only bytes. JSON emit works; JSON read returns `handler_failure` because
+  base64 decoding needs storage. CBOR/MessagePack read is zero-copy.
+- `bytes_buffer_t` — explicit `uint8_t* ptr`, `size_t len`, `size_t cap`.
+  JSON reads decode base64 into caller storage; CBOR/MessagePack reads copy
+  bytes into caller storage. Emits use the first `len` bytes.
+- `bytes_t<N>` unchanged — fixed inline owning byte buffer.
+
+Measurements against the immediately previous local state:
+
+| Metric | Before | After | Δ |
+|---|---:|---:|---:|
+| `sizeof(bytes_view_t)` | 24 | __16__ | __−8 B__ |
+| `sizeof(bytes_buffer_t)` | N/A | 24 | same footprint as old writable `bytes_view_t` |
+| `sizeof(bytes_t<128>)` | 132 | 132 | 0 |
+| `sizeof(reflection_t)` | 80 | 80 | 0 |
+| `sizeof(parse_frame_t)` | 32 | 32 | 0 |
+| `exec_mold __text` | 30744 | 30744 | 0 |
+| `exec_mold __DATA` | 8 | 8 | 0 |
+
+`test_mold` grows because it now instantiates both APIs and one extra test
+case: `__text` +2052 B versus the pre-split measurement; static RAM unchanged
+(`__DATA` total still 2042 B). This is test-only signal for the current demo
+workload; `exec_mold` does not instantiate these byte helper paths.
+
 ## Ideas surfaced during the work
 
 Things that came up during the refactor that weren't on the original review
@@ -271,12 +306,13 @@ list.
     (`{"1": ..., "4": ...}`) when `MOLD_REFLECTION_FIELD_KEYS=true`,
     using a new `json_name_encoder` (compile-time itoa for integers,
     char-array passthrough, enum recursion). Floating-point and
-    structural-array keys remain unreachable from JSON — an unsupported
-    key shape silently leaves `m.json_key` empty, so the field can only
-    be addressed via the binary formats. Reflection layout grew to carry
-    both wire-form key chars (`m.json_key`) and the C++ identifier
-    (`m.diag_name`) when both are needed; honest cost is +16 B per
-    reflection node when `DIAGNOSTIC_ENABLED=true` is also set.
+    structural-array keys are intended to be unreachable from JSON, but the
+    current implementation silently leaves `m.json_key` empty and therefore
+    serializes those fields as `""`. That is a real follow-up bug, not just a
+    documentation issue. Reflection layout grew to carry both wire-form key
+    chars (`m.json_key`) and the C++ identifier (`m.diag_name`) when both are
+    needed; honest cost is +16 B per reflection node when
+    `DIAGNOSTIC_ENABLED=true` is also set.
 
 - __Branch hygiene at merge time.__ Once `refactor/review-batch-1` lands on
   master, the five sibling branches (`p15-light`, `p15-heavy`, `frame-1`,

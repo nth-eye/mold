@@ -3,9 +3,10 @@
 
 /**
  * @file
- * @brief Fixed and view byte buffer types with base64 (JSON) / binary (CBOR/MessagePack) serialization.
+ * @brief Byte buffer helpers with base64 (JSON) / binary (CBOR/MessagePack) serialization.
  */
 
+#include <span>
 #include <algorithm>
 #include "mold/refl/spec.h"
 #include "mold/util/base64.h"
@@ -13,23 +14,31 @@
 namespace mold {
 
 /**
- * @brief Non-owning view over a byte buffer.
+ * @brief Convenience alias for borrowed read-only bytes.
  *
- * Serializes as a base64 string in JSON and as a byte string in CBOR and MessagePack.
+ * Serializes as a base64 string in JSON and as a byte string in CBOR and
+ * MessagePack. CBOR/MessagePack deserialization is zero-copy: the view points
+ * into the input buffer. JSON deserialization is not supported for this type
+ * because base64 decoding needs caller-provided writable storage.
  *
- * When constructed from const data (or CBOR/MessagePack zero-copy read), `cap` is 0
- * and the view is read-only. When constructed from a mutable span, `cap`
- * reflects the buffer size and the view supports JSON/CBOR deserialization.
+ * Users can write `std::span<const uint8_t>` directly; this alias only keeps
+ * byte-oriented declarations short.
  */
-struct bytes_view_t {
+using bytes_view_t = std::span<const uint8_t>;
 
-    constexpr bytes_view_t() = default;
-    constexpr bytes_view_t(const uint8_t* p, size_t n)
-        : ptr(const_cast<uint8_t*>(p)), len(n) {}
-    constexpr bytes_view_t(std::span<const uint8_t> s)
-        : ptr(const_cast<uint8_t*>(s.data())), len(s.size()) {}
-    constexpr bytes_view_t(std::span<uint8_t> s)
-        : ptr(s.data()), len(0), cap(s.size()) {}
+/**
+ * @brief Caller-owned mutable byte buffer with tracked used length.
+ *
+ * Serializes the first `len` bytes of `ptr`. Deserialization decodes/copies
+ * into the `ptr`/`cap` buffer and updates `len`.
+ */
+struct bytes_buffer_t {
+
+    constexpr bytes_buffer_t() = default;
+    constexpr bytes_buffer_t(std::span<uint8_t> s)
+        : ptr(s.data()), cap(s.size()) {}
+    constexpr bytes_buffer_t(uint8_t* p, size_t n)
+        : ptr(p), cap(n) {}
 
     constexpr std::span<const uint8_t> span() const
     {
@@ -57,7 +66,7 @@ struct bytes_view_t {
 };
 
 /**
- * @brief Specialization for `bytes_view_t` (base64 in JSON, raw bytes in CBOR).
+ * @brief Specialization for borrowed byte views (base64 in JSON, raw bytes in CBOR).
  *
  */
 template<>
@@ -72,12 +81,75 @@ struct spec_t<bytes_view_t> {
 
     static error_t json_read(bytes_view_t& out, const json_primitive_t& val)
     {
-        if (!out.cap) {
-            return error_t::handler_failure;
+        (void)out;
+        (void)val;
+        return error_t::handler_failure;
+    }
+
+    static error_t json_emit(const bytes_view_t& in, const json_sink_t& sink)
+    {
+        constexpr size_t chunk = 48;
+        MOLD_TRY(sink.write_byte('"'));
+        char buf[64];
+        for (size_t i = 0; i < in.size(); i += chunk) {
+            size_t n = std::min(chunk, in.size() - i);
+            size_t written = base64_encode(in.data() + i, n, buf);
+            MOLD_TRY(sink.write_str({buf, written}));
         }
+        return sink.write_byte('"');
+    }
+
+#endif
+
+    static error_t cbor_read(bytes_view_t& out, const cbor_primitive_t& val)
+    {
+        out = val.bytes();
+        return error_t::ok;
+    }
+
+    static error_t cbor_emit(const bytes_view_t& in, const cbor_sink_t& sink)
+    {
+        return sink.write_data(in);
+    }
+
+#if (MOLD_REFLECTION_MSGPACK_ENABLED)
+
+    static error_t msgpack_read(bytes_view_t& out, const msgpack_primitive_t& val)
+    {
+        out = val.bytes();
+        return error_t::ok;
+    }
+
+    static error_t msgpack_emit(const bytes_view_t& in, const msgpack_sink_t& sink)
+    {
+        return sink.write_data(in);
+    }
+
+#endif
+};
+
+/**
+ * @brief Specialization for `bytes_buffer_t` (base64 in JSON, raw bytes in CBOR).
+ *
+ */
+template<>
+struct spec_t<bytes_buffer_t> {
+
+#if (MOLD_REFLECTION_JSON_ENABLED)
+    static constexpr json_type_t json_type = json_type_t::string;
+#endif
+    static constexpr cbor_type_t cbor_type = cbor_type_t::bytes;
+
+#if (MOLD_REFLECTION_JSON_ENABLED)
+
+    static error_t json_read(bytes_buffer_t& out, const json_primitive_t& val)
+    {
         std::string_view sv = val.string();
         size_t decoded_size = base64_decoded_size(sv);
 
+        if (decoded_size == 0 && !sv.empty()) {
+            return error_t::handler_failure;
+        }
         if (decoded_size > out.cap) {
             return error_t::handler_failure;
         }
@@ -90,14 +162,15 @@ struct spec_t<bytes_view_t> {
         return error_t::ok;
     }
 
-    static error_t json_emit(const bytes_view_t& in, const json_sink_t& sink)
+    static error_t json_emit(const bytes_buffer_t& in, const json_sink_t& sink)
     {
         constexpr size_t chunk = 48;
         MOLD_TRY(sink.write_byte('"'));
         char buf[64];
-        for (size_t i = 0; i < in.len; i += chunk) {
-            size_t n = std::min(chunk, in.len - i);
-            size_t written = base64_encode(in.ptr + i, n, buf);
+        auto bytes = in.span();
+        for (size_t i = 0; i < bytes.size(); i += chunk) {
+            size_t n = std::min(chunk, bytes.size() - i);
+            size_t written = base64_encode(bytes.data() + i, n, buf);
             MOLD_TRY(sink.write_str({buf, written}));
         }
         return sink.write_byte('"');
@@ -105,46 +178,38 @@ struct spec_t<bytes_view_t> {
 
 #endif
 
-    static error_t cbor_read(bytes_view_t& out, const cbor_primitive_t& val)
+    static error_t cbor_read(bytes_buffer_t& out, const cbor_primitive_t& val)
     {
         auto bytes = val.bytes();
-        if (out.cap) {
-            if (bytes.size() > out.cap) {
-                return error_t::handler_failure;
-            }
-            std::copy_n(bytes.data(), bytes.size(), out.ptr);
-        } else {
-            out.ptr = const_cast<uint8_t*>(bytes.data());
+        if (bytes.size() > out.cap) {
+            return error_t::handler_failure;
         }
+        std::copy_n(bytes.data(), bytes.size(), out.ptr);
         out.len = bytes.size();
         return error_t::ok;
     }
 
-    static error_t cbor_emit(const bytes_view_t& in, const cbor_sink_t& sink)
+    static error_t cbor_emit(const bytes_buffer_t& in, const cbor_sink_t& sink)
     {
-        return sink.write_data({in.ptr, in.len});
+        return sink.write_data(in.span());
     }
 
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
 
-    static error_t msgpack_read(bytes_view_t& out, const msgpack_primitive_t& val)
+    static error_t msgpack_read(bytes_buffer_t& out, const msgpack_primitive_t& val)
     {
         auto bytes = val.bytes();
-        if (out.cap) {
-            if (bytes.size() > out.cap) {
-                return error_t::handler_failure;
-            }
-            std::copy_n(bytes.data(), bytes.size(), out.ptr);
-        } else {
-            out.ptr = const_cast<uint8_t*>(bytes.data());
+        if (bytes.size() > out.cap) {
+            return error_t::handler_failure;
         }
+        std::copy_n(bytes.data(), bytes.size(), out.ptr);
         out.len = bytes.size();
         return error_t::ok;
     }
 
-    static error_t msgpack_emit(const bytes_view_t& in, const msgpack_sink_t& sink)
+    static error_t msgpack_emit(const bytes_buffer_t& in, const msgpack_sink_t& sink)
     {
-        return sink.write_data({in.ptr, in.len});
+        return sink.write_data(in.span());
     }
 
 #endif

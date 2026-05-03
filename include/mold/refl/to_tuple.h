@@ -50,7 +50,15 @@ constexpr size_t count_members(auto ...members) noexcept
     }
 }
 
-#if (__cpp_structured_bindings >= 202411L)
+#ifndef MOLD_USE_STRUCTURED_BINDING_PACKS
+#if defined(__cpp_structured_bindings) && __cpp_structured_bindings >= 202411L && __cplusplus > 202302L
+#define MOLD_USE_STRUCTURED_BINDING_PACKS true
+#else
+#define MOLD_USE_STRUCTURED_BINDING_PACKS false
+#endif
+#endif
+
+#if (MOLD_USE_STRUCTURED_BINDING_PACKS)
 
 /**
  * @brief Creates a tuple of references to the members of an aggregate type.

@@ -79,6 +79,11 @@ struct view_packet_t {
     int seq;
 };
 
+struct buffer_packet_t {
+    mold::bytes_buffer_t payload;
+    int seq;
+};
+
 struct tiny_profile_t {
     mold::string_t<8> username;
     mold::string_t<8> bio;

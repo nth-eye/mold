@@ -1,3 +1,5 @@
 .vscode
 .cache
 build*
+experiments/dtoa/build/
+experiments/dtoa/build-novec/

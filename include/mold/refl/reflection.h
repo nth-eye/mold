@@ -98,16 +98,27 @@ extern const T fake_object;
 template<auto TPtr, auto MPtr>
 constexpr auto offset_of()
 {
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wvla-cxx-extension"
+#pragma clang diagnostic ignored "-Wgnu-folding-constant"
+#elif defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
+#pragma GCC diagnostic ignored "-Wvla"
+#endif
     struct offset_helper_t {
         char for_sizeof[
             (char*) MPtr -
-            (char*) TPtr
+            (char*) TPtr + 1
         ];
     };
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#elif defined(__GNUC__)
 #pragma GCC diagnostic pop
-    return sizeof(offset_helper_t::for_sizeof);
+#endif
+    return sizeof(offset_helper_t::for_sizeof) - 1;
 }
 
 /**
@@ -134,7 +145,14 @@ constexpr auto member_address(const T& obj)
 template<class T, size_t I>
 constexpr auto member_offset()
 {
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wundefined-var-template"
+#endif
     return offset_of<std::addressof(fake_object<T>), member_address<T, I>(fake_object<T>)>();
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 }
 
 template<class T> struct nullable_t;
@@ -217,12 +235,19 @@ struct member_info_t {
     static constexpr auto size()        { return sizeof(field_type); }
     static constexpr auto offset()      { return member_offset<T, I>(); }
 private:
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wundefined-var-template"
+#endif
     static constexpr auto name_ = [] {
         constexpr auto name = member_name_helper<member_address<T, I>(fake_object<T>)>();
         std::array<char, name.size() + 1> arr = {};
         std::copy(name.begin(), name.end(), arr.begin());
         return arr;
     }();
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 };
 
 struct reflection_t;
