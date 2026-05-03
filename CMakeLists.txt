@@ -33,6 +33,7 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
         test/test_util.cpp
         test/test_vector.cpp
         test/test_conv_integer.cpp
+        test/test_conv_floating.cpp
     )
     target_include_directories(test_mold PRIVATE test)
     target_link_libraries(test_mold PRIVATE mold)
