@@ -62,23 +62,8 @@ inline constexpr pow5_holder  pow5  = build_pow5();
 //   power(q) = floor(q * log2(10)) + 63 = L(q) + q + 63
 constexpr int power_of_q(int q) { return (((152170 + 65536) * q) >> 16) + 63; }
 
-// 64×64 → 128 multiplication.
-struct u128_pair { uint64_t high, low; };
-constexpr u128_pair umul128(uint64_t a, uint64_t b) {
-    uint64_t a_lo = uint32_t(a), a_hi = a >> 32;
-    uint64_t b_lo = uint32_t(b), b_hi = b >> 32;
-    uint64_t ll = a_lo * b_lo;
-    uint64_t lh = a_lo * b_hi;
-    uint64_t hl = a_hi * b_lo;
-    uint64_t hh = a_hi * b_hi;
-    uint64_t mid = (ll >> 32) + uint32_t(lh) + uint32_t(hl);
-    uint64_t low = (mid << 32) | uint32_t(ll);
-    uint64_t high = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
-    return {high, low};
-}
-
-// Recover pow5[q] = {high, low} for q in [smallest_power_of_five, largest_power_of_five].
-constexpr u128_pair get_pow5_128(int q) {
+// Recover pow5[q] = {low, high} for q in [smallest_power_of_five, largest_power_of_five].
+constexpr value128 get_pow5_128(int q) {
     const int idx = q - powers::smallest_power_of_five;
     const int base_idx = idx / compression_ratio;
     const int offset = idx - base_idx * compression_ratio;
@@ -87,7 +72,7 @@ constexpr u128_pair get_pow5_128(int q) {
     const uint64_t base_low  = cache.v[base_idx * 2 + 1];
 
     if (offset == 0) {
-        return {base_high, base_low};
+        return {base_low, base_high};
     }
 
     const uint64_t mul = pow5.v[offset];
@@ -96,8 +81,8 @@ constexpr u128_pair get_pow5_128(int q) {
     const int alpha = power_of_q(q) - power_of_q(base_q) - offset;
 
     // 192-bit product of (base_high, base_low) × mul.
-    u128_pair high_part = umul128(base_high, mul);
-    u128_pair low_part  = umul128(base_low, mul);
+    value128 high_part = full_multiplication(base_high, mul);
+    value128 low_part  = full_multiplication(base_low, mul);
 
     // Fold low_part.high into high_part's low half.
     uint64_t mid_low = high_part.low + low_part.high;
@@ -112,7 +97,7 @@ constexpr u128_pair get_pow5_128(int q) {
     const int s = 64 - alpha;
     uint64_t out_high = (mid_low >> alpha) | (mid_high << s);
     uint64_t out_low  = (low_part.low >> alpha) | (mid_low << s);
-    return {out_high, out_low};
+    return {out_low, out_high};
 }
 
 }  // namespace compact

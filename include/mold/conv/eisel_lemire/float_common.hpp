@@ -9,6 +9,7 @@
 #define FASTFLOAT_FLOAT_COMMON_HPP
 
 #include "constexpr_feature_detect.hpp"
+#include "mold/conv/common.h"
 #include <cfloat>
 #include <cstdint>
 #include <cassert>
@@ -191,107 +192,9 @@ struct span {
   }
 };
 
-struct value128 {
-  uint64_t low;
-  uint64_t high;
-  constexpr value128(uint64_t _low, uint64_t _high) : low(_low), high(_high) {}
-  constexpr value128() : low(0), high(0) {}
-};
-
-/* Helper C++11 constexpr generic implementation of leading_zeroes */
-FASTFLOAT_FORCEINLINE constexpr
-int leading_zeroes_generic(uint64_t input_num, int last_bit = 0) {
-  return (
-    ((input_num & uint64_t(0xffffffff00000000)) && (input_num >>= 32, last_bit |= 32)),
-    ((input_num & uint64_t(        0xffff0000)) && (input_num >>= 16, last_bit |= 16)),
-    ((input_num & uint64_t(            0xff00)) && (input_num >>=  8, last_bit |=  8)),
-    ((input_num & uint64_t(              0xf0)) && (input_num >>=  4, last_bit |=  4)),
-    ((input_num & uint64_t(               0xc)) && (input_num >>=  2, last_bit |=  2)),
-    ((input_num & uint64_t(               0x2)) && (input_num >>=  1, last_bit |=  1)),
-    63 - last_bit
-  );
-}
-
-/* result might be undefined when input_num is zero */
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-int leading_zeroes(uint64_t input_num) {
-  assert(input_num > 0);
-  if (cpp20_and_in_constexpr()) {
-    return leading_zeroes_generic(input_num);
-  }
-#ifdef FASTFLOAT_VISUAL_STUDIO
-  #if defined(_M_X64) || defined(_M_ARM64)
-  unsigned long leading_zero = 0;
-  // Search the mask data from most significant bit (MSB)
-  // to least significant bit (LSB) for a set bit (1).
-  _BitScanReverse64(&leading_zero, input_num);
-  return (int)(63 - leading_zero);
-  #else
-  return leading_zeroes_generic(input_num);
-  #endif
-#else
-  return __builtin_clzll(input_num);
-#endif
-}
-
-// slow emulation routine for 32-bit
-FASTFLOAT_FORCEINLINE constexpr uint64_t emulu(uint32_t x, uint32_t y) {
-    return x * static_cast<uint64_t>(y);
-}
-
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-uint64_t umul128_generic(uint64_t ab, uint64_t cd, uint64_t *hi) {
-  uint64_t ad = emulu(static_cast<uint32_t>(ab >> 32), static_cast<uint32_t>(cd));
-  uint64_t bd = emulu(static_cast<uint32_t>(ab), static_cast<uint32_t>(cd));
-  uint64_t adbc = ad + emulu(static_cast<uint32_t>(ab), static_cast<uint32_t>(cd >> 32));
-  uint64_t adbc_carry = !!(adbc < ad);
-  uint64_t lo = bd + (adbc << 32);
-  *hi = emulu(static_cast<uint32_t>(ab >> 32), static_cast<uint32_t>(cd >> 32)) + (adbc >> 32) +
-        (adbc_carry << 32) + !!(lo < bd);
-  return lo;
-}
-
-#ifdef FASTFLOAT_32BIT
-
-// slow emulation routine for 32-bit
-#if !defined(__MINGW64__)
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-uint64_t _umul128(uint64_t ab, uint64_t cd, uint64_t *hi) {
-  return umul128_generic(ab, cd, hi);
-}
-#endif // !__MINGW64__
-
-#endif // FASTFLOAT_32BIT
-
-
-// compute 64-bit a*b
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-value128 full_multiplication(uint64_t a, uint64_t b) {
-  if (cpp20_and_in_constexpr()) {
-    value128 answer;
-    answer.low = umul128_generic(a, b, &answer.high);
-    return answer;
-  }
-  value128 answer;
-#if defined(_M_ARM64) && !defined(__MINGW32__)
-  // ARM64 has native support for 64-bit multiplications, no need to emulate
-  // But MinGW on ARM64 doesn't have native support for 64-bit multiplications
-  answer.high = __umulh(a, b);
-  answer.low = a * b;
-#elif defined(FASTFLOAT_32BIT) ||                        \
-    (defined(_WIN64) && !defined(__clang__) && !defined(_M_ARM64))
-  unsigned long long high;
-  answer.low = _umul128(a, b, &high); // _umul128 not available on ARM64
-  answer.high = static_cast<uint64_t>(high);
-#elif defined(FASTFLOAT_64BIT)
-  __uint128_t r = (static_cast<__uint128_t>(a)) * b;
-  answer.low = uint64_t(r);
-  answer.high = uint64_t(r >> 64);
-#else
-  answer.low = umul128_generic(a, b, &answer.high);
-#endif
-  return answer;
-}
+using mold::conv::value128;
+using mold::conv::full_multiplication;
+using mold::conv::u64_lz_bits;
 
 struct adjusted_mantissa {
   uint64_t mantissa{0};

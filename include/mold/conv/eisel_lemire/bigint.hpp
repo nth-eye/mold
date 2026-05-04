@@ -170,13 +170,13 @@ uint64_t empty_hi64(bool& truncated) noexcept {
 FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 uint64_t uint64_hi64(uint64_t r0, bool& truncated) noexcept {
   truncated = false;
-  int shl = leading_zeroes(r0);
+  int shl = u64_lz_bits(r0);
   return r0 << shl;
 }
 
 FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 uint64_t uint64_hi64(uint64_t r0, uint64_t r1, bool& truncated) noexcept {
-  int shl = leading_zeroes(r0);
+  int shl = u64_lz_bits(r0);
   if (shl == 0) {
     truncated = r1 != 0;
     return r0;
@@ -551,11 +551,11 @@ struct bigint : pow5_tables<> {
       return 0;
     } else {
 #ifdef FASTFLOAT_64BIT_LIMB
-      return leading_zeroes(vec.rindex(0));
+      return u64_lz_bits(vec.rindex(0));
 #else
       // no use defining a specialized leading_zeroes for a 32-bit type.
       uint64_t r0 = vec.rindex(0);
-      return leading_zeroes(r0 << 32);
+      return u64_lz_bits(r0 << 32);
 #endif
     }
   }

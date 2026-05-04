@@ -106,7 +106,7 @@ adjusted_mantissa compute_error_scaled(int64_t q, uint64_t w, int lz) noexcept  
 template <typename binary>
 FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 adjusted_mantissa compute_error(int64_t q, uint64_t w)  noexcept  {
-  int lz = leading_zeroes(w);
+  int lz = u64_lz_bits(w);
   w <<= lz;
   value128 product = compute_product_approximation<binary::mantissa_explicit_bits() + 3>(q, w);
   return compute_error_scaled<binary>(q, product.high, lz);
@@ -136,7 +136,7 @@ adjusted_mantissa compute_float(int64_t q, uint64_t w)  noexcept  {
   // At this point in time q is in [powers::smallest_power_of_five, powers::largest_power_of_five].
 
   // We want the most significant bit of i to be 1. Shift if needed.
-  int lz = leading_zeroes(w);
+  int lz = u64_lz_bits(w);
   w <<= lz;
 
   // The required precision is binary::mantissa_explicit_bits() + 3 because

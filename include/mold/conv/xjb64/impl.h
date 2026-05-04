@@ -7,6 +7,7 @@
 
 // todo : big-endian support, msvc support, optimize for performance, add comments, reduce code size, etc.
 
+#include "mold/conv/common.h"
 #include <cstdint>
 #include <cstring>
 #include <bit>
@@ -136,27 +137,10 @@ constexpr bool host_is_little_endian() noexcept
     return std::endian::native == std::endian::little;
 }
 
-/**
-* @brief IEEE-754 bit pattern of a `double` as `uint64_t`.
-*
-* @param v Value
-* @return Raw 64-bit representation of `v`
-*/
-constexpr uint64_t double_bits(double v) noexcept
-{
-    return std::bit_cast<uint64_t>(v);
-}
-
-/**
-* @brief IEEE-754 bit pattern of a `float` as `uint32_t`.
-*
-* @param v Value
-* @return Raw 32-bit representation of `v`
-*/
-constexpr uint32_t float_bits(float v) noexcept
-{
-    return std::bit_cast<uint32_t>(v);
-}
+using mold::conv::double_bits;
+using mold::conv::float_bits;
+using mold::conv::u64_lz_bits;
+using mold::conv::u64_tz_bits;
 
 /**
 * @brief Store a `uint64_t` as host-endian bytes.
@@ -308,16 +292,6 @@ constexpr void mul_u64_u64_high128(
 #else
     umul128_hi64_lo64_fallback(a, b, *high, *low);
 #endif
-}
-
-constexpr int u64_lz_bits(uint64_t x)
-{
-    return std::countl_zero(x);
-}
-
-constexpr int u64_tz_bits(uint64_t x)
-{
-    return std::countr_zero(x);
 }
 
 constexpr uint64_t umul128_hi64(uint64_t a, uint64_t b)
