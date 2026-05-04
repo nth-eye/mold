@@ -10,6 +10,7 @@
 
 #include "float_common.hpp"
 #include "fast_table.hpp"
+#include "compact_table.hpp"
 #include <cfloat>
 #include <cinttypes>
 #include <cmath>
@@ -23,20 +24,39 @@ namespace fast_float {
 // the result, with the "high" part corresponding to the most significant bits and the
 // low part corresponding to the least significant bits.
 //
+// FASTFLOAT_USE_COMPACT_TABLE: when 1, recover pow5 entries from a
+// compressed cache (~600 B rodata) at the cost of a 128×64 mul on
+// the slow lane. When 0, use the full 10 KB table directly.
+#ifndef FASTFLOAT_USE_COMPACT_TABLE
+#define FASTFLOAT_USE_COMPACT_TABLE 1
+#endif
+
 template <int bit_precision>
 FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 value128 compute_product_approximation(int64_t q, uint64_t w) {
+#if FASTFLOAT_USE_COMPACT_TABLE
+  auto p = compact::get_pow5_128(int(q));
+  value128 firstproduct = full_multiplication(w, p.high);
+  static_assert((bit_precision >= 0) && (bit_precision <= 64), " precision should be in (0,64]");
+  constexpr uint64_t precision_mask = (bit_precision < 64) ?
+               (uint64_t(0xFFFFFFFFFFFFFFFF) >> bit_precision)
+               : uint64_t(0xFFFFFFFFFFFFFFFF);
+  if((firstproduct.high & precision_mask) == precision_mask) {
+    value128 secondproduct = full_multiplication(w, p.low);
+    firstproduct.low += secondproduct.high;
+    if(secondproduct.high > firstproduct.low) {
+      firstproduct.high++;
+    }
+  }
+  return firstproduct;
+#else
   const int index = 2 * int(q - powers::smallest_power_of_five);
-  // For small values of q, e.g., q in [0,27], the answer is always exact because
-  // The line value128 firstproduct = full_multiplication(w, power_of_five_128[index]);
-  // gives the exact answer.
   value128 firstproduct = full_multiplication(w, powers::power_of_five_128[index]);
   static_assert((bit_precision >= 0) && (bit_precision <= 64), " precision should  be in (0,64]");
   constexpr uint64_t precision_mask = (bit_precision < 64) ?
                (uint64_t(0xFFFFFFFFFFFFFFFF) >> bit_precision)
                : uint64_t(0xFFFFFFFFFFFFFFFF);
-  if((firstproduct.high & precision_mask) == precision_mask) { // could further guard with  (lower + w < lower)
-    // regarding the second product, we only need secondproduct.high, but our expectation is that the compiler will optimize this extra work away if needed.
+  if((firstproduct.high & precision_mask) == precision_mask) {
     value128 secondproduct = full_multiplication(w, powers::power_of_five_128[index + 1]);
     firstproduct.low += secondproduct.high;
     if(secondproduct.high > firstproduct.low) {
@@ -44,6 +64,7 @@ value128 compute_product_approximation(int64_t q, uint64_t w) {
     }
   }
   return firstproduct;
+#endif
 }
 
 namespace detail {
