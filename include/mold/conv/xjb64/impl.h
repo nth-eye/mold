@@ -209,39 +209,10 @@ constexpr void asm_keep_in_register([[maybe_unused]] T& x) noexcept
     }
 }
 
-constexpr uint64_t umul128_hi64_fallback(uint64_t x, uint64_t y)
-{
-    uint64_t a = x >> 32;
-    uint64_t b = uint32_t(x);
-    uint64_t c = y >> 32;
-    uint64_t d = uint32_t(y);
+using mold::conv::umul128_hi64;
 
-    uint64_t ac = a * c;
-    uint64_t bc = b * c;
-    uint64_t ad = a * d;
-    uint64_t bd = b * d;
-
-    uint64_t cs = (bd >> 32) + uint32_t(ad) + uint32_t(bc);
-    return ac + (ad >> 32) + (bc >> 32) + (cs >> 32);
-}
-
-constexpr void umul128_hi64_lo64_fallback(uint64_t x, uint64_t y, uint64_t &hi, uint64_t &lo)
-{
-    uint64_t a = x >> 32;
-    uint64_t b = uint32_t(x);
-    uint64_t c = y >> 32;
-    uint64_t d = uint32_t(y);
-
-    uint64_t ac = a * c;
-    uint64_t bc = b * c;
-    uint64_t ad = a * d;
-    uint64_t bd = b * d;
-
-    uint64_t cs = (bd >> 32) + uint32_t(ad) + uint32_t(bc);
-    hi = ac + (ad >> 32) + (bc >> 32) + (cs >> 32);
-    lo = (cs << 32) + uint32_t(bd);
-}
-
+// 128-bit × 64-bit multiplication, returning the high 128 bits of the
+// 192-bit product. No fast_float counterpart — used only by xjb's dtoa.
 constexpr void mul_u128_u64_high128(
     uint64_t a_high,
     uint64_t a_low,
@@ -249,82 +220,26 @@ constexpr void mul_u128_u64_high128(
     uint64_t *result_high,
     uint64_t *result_mid)
 {
-    [[maybe_unused]] uint64_t low_high, low_low;
-    [[maybe_unused]] uint64_t high_high, high_low;
-#if defined(_MSC_VER) && defined(_M_X64)
-    low_low = _umul128(a_low, b, &low_high);
-    high_low = _umul128(a_high, b, &high_high);
-    unsigned char carry1 = _addcarry_u64(0, low_high, high_low, result_mid);
-    _addcarry_u64(carry1, high_high, 0, result_high);
-#elif defined(_MSC_VER) && defined(_M_ARM64)
-    low_high = __umulh(a_low, b);
-    high_high = __umulh(a_high, b);
-    high_low = a_high * b;
-    *result_mid = low_high + high_low;
-    *result_high = high_high + (*result_mid < low_high);
-#elif defined(__SIZEOF_INT128__)
-    u128 hi128 = ((u128)b * a_high + (((u128)b * a_low) >> 64));
-    *result_high = hi128 >> 64;
-    *result_mid = (uint64_t)hi128;
+#if defined(__SIZEOF_INT128__)
+    u128 r = u128(b) * a_high + ((u128(b) * a_low) >> 64);
+    *result_high = uint64_t(r >> 64);
+    *result_mid  = uint64_t(r);
 #else
-    umul128_hi64_lo64_fallback(a_low, b, low_high, low_low);
-    umul128_hi64_lo64_fallback(a_high, b, high_high, high_low);
-    *result_mid = low_high + high_low;
-    *result_high = high_high + (*result_mid < low_high);
+    auto lp = mold::conv::full_multiplication(a_low, b);
+    auto hp = mold::conv::full_multiplication(a_high, b);
+    *result_mid  = lp.high + hp.low;
+    *result_high = hp.high + (*result_mid < lp.high);
 #endif
 }
 
-constexpr void mul_u64_u64_high128(
-    uint64_t a,
-    uint64_t b,
-    uint64_t *high,
-    uint64_t *low)
-{
-#if defined(_MSC_VER) && defined(_M_X64)
-    *low = _umul128(a, b, high);
-#elif defined(_MSC_VER) && defined(_M_ARM64)
-    *high = __umulh(a, b);
-    *low = a * b;
-#elif defined(__SIZEOF_INT128__)
-    u128 hi128 = ((u128)a * b);
-    *high = hi128 >> 64;
-    *low = (uint64_t)hi128;
-#else
-    umul128_hi64_lo64_fallback(a, b, *high, *low);
-#endif
-}
-
-constexpr uint64_t umul128_hi64(uint64_t a, uint64_t b)
-{
-#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
-    uint64_t hi = __umulh(a, b);
-    return hi;
-#elif defined(__SIZEOF_INT128__)
-    return ((u128)a * b) >> 64;
-#else
-    uint64_t hi = umul128_hi64_fallback(a, b);
-    return hi;
-#endif
-}
-
+// (a * b + c) >> 64 — multiply-add high.
 constexpr uint64_t u128_madd_hi64(uint64_t a, uint64_t b, uint64_t c)
 {
-    // this function return (a * b + c) >> 64;
-#if defined(_MSC_VER) && defined(_M_X64)
-    uint64_t hi, lo, null_value;
-    lo = _umul128(a, b, &hi);
-    unsigned char carry1 = _addcarry_u64(0, lo, c, &null_value);
-    return hi + carry1;
-#elif defined(_MSC_VER) && defined(_M_ARM64)
-    uint64_t hi = __umulh(a, b);
-    uint64_t lo = a * b;
-    return hi + ((lo + c) < c);
-#elif defined(__SIZEOF_INT128__)
-    return ((u128)a * b + c) >> 64;
+#if defined(__SIZEOF_INT128__)
+    return uint64_t((u128(a) * b + c) >> 64);
 #else
-    uint64_t hi, lo;
-    umul128_hi64_lo64_fallback(a, b, hi, lo);
-    return hi + ((lo + c) < c);
+    auto p = mold::conv::full_multiplication(a, b);
+    return p.high + ((p.low + c) < c);
 #endif
 }
 
@@ -1016,7 +931,9 @@ inline constexpr u64 pow10_base_table_pow5[5 + 2 + 1] = {
         pow10_hi = calc_pow5_rlz(get_e10);
 #endif
         u64 cb = c << (h + 1 + offset);
-        mul_u64_u64_high128(cb, pow10_hi, &hi64, &lo64);
+        auto p = mold::conv::full_multiplication(cb, pow10_hi);
+        hi64 = p.high;
+        lo64 = p.low;
     }
     else
     {

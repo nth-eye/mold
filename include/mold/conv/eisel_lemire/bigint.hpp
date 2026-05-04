@@ -242,7 +242,7 @@ limb scalar_mul(limb x, limb y, limb& carry) noexcept {
   #else
   // fallback, no native 128-bit integer multiplication with carry.
   // on msvc, this optimizes identically, somehow.
-  value128 z = full_multiplication(x, y);
+  uint128_t z = full_multiplication(x, y);
   bool overflow;
   z.low = scalar_add(z.low, carry, overflow);
   z.high += uint64_t(overflow);  // cannot overflow

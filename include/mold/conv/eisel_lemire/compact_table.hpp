@@ -63,7 +63,7 @@ inline constexpr pow5_holder  pow5  = build_pow5();
 constexpr int power_of_q(int q) { return (((152170 + 65536) * q) >> 16) + 63; }
 
 // Recover pow5[q] = {low, high} for q in [smallest_power_of_five, largest_power_of_five].
-constexpr value128 get_pow5_128(int q) {
+constexpr uint128_t get_pow5_128(int q) {
     const int idx = q - powers::smallest_power_of_five;
     const int base_idx = idx / compression_ratio;
     const int offset = idx - base_idx * compression_ratio;
@@ -81,8 +81,8 @@ constexpr value128 get_pow5_128(int q) {
     const int alpha = power_of_q(q) - power_of_q(base_q) - offset;
 
     // 192-bit product of (base_high, base_low) × mul.
-    value128 high_part = full_multiplication(base_high, mul);
-    value128 low_part  = full_multiplication(base_low, mul);
+    uint128_t high_part = full_multiplication(base_high, mul);
+    uint128_t low_part  = full_multiplication(base_low, mul);
 
     // Fold low_part.high into high_part's low half.
     uint64_t mid_low = high_part.low + low_part.high;

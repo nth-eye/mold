@@ -192,7 +192,7 @@ struct span {
   }
 };
 
-using mold::conv::value128;
+using mold::conv::uint128_t;
 using mold::conv::full_multiplication;
 using mold::conv::u64_lz_bits;
 
