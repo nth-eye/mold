@@ -5,25 +5,25 @@
 //
 // Derivative of: https://github.com/fastfloat/fast_float
 
-#ifndef BOOST_CHARCONV_DETAIL_FASTFLOAT_ASCII_NUMBER_HPP
-#define BOOST_CHARCONV_DETAIL_FASTFLOAT_ASCII_NUMBER_HPP
+#ifndef FASTFLOAT_ASCII_NUMBER_HPP
+#define FASTFLOAT_ASCII_NUMBER_HPP
 
-#include <boost/charconv/detail/fast_float/float_common.hpp>
+#include "float_common.hpp"
 #include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 
-namespace boost { namespace charconv { namespace detail { namespace fast_float {
+namespace fast_float {
 
 // Next function can be micro-optimized, but compilers are entirely
 // able to optimize it well.
 template <typename UC>
-BOOST_FORCEINLINE constexpr bool is_integer(UC c) noexcept {
+FASTFLOAT_FORCEINLINE constexpr bool is_integer(UC c) noexcept {
   return !(c > UC('9') || c < UC('0'));
 }
 
-BOOST_FORCEINLINE constexpr uint64_t byteswap(uint64_t val) {
+FASTFLOAT_FORCEINLINE constexpr uint64_t byteswap(uint64_t val) {
   return (val & 0xFF00000000000000) >> 56
     | (val & 0x00FF000000000000) >> 40
     | (val & 0x0000FF0000000000) >> 24
@@ -34,7 +34,7 @@ BOOST_FORCEINLINE constexpr uint64_t byteswap(uint64_t val) {
     | (val & 0x00000000000000FF) << 56;
 }
 
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 uint64_t read_u64(const char *chars) {
   if (cpp20_and_in_constexpr()) {
     uint64_t val = 0;
@@ -46,14 +46,14 @@ uint64_t read_u64(const char *chars) {
   }
   uint64_t val;
   ::memcpy(&val, chars, sizeof(uint64_t));
-#if BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN == 1
+#if FASTFLOAT_IS_BIG_ENDIAN == 1
   // Need to read as-if the number was in little-endian order.
   val = byteswap(val);
 #endif
   return val;
 }
 
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 void write_u64(uint8_t *chars, uint64_t val) {
   if (cpp20_and_in_constexpr()) {
     for(int i = 0; i < 8; ++i) {
@@ -63,7 +63,7 @@ void write_u64(uint8_t *chars, uint64_t val) {
     }
     return;
   }
-#if BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN == 1
+#if FASTFLOAT_IS_BIG_ENDIAN == 1
   // Need to read as-if the number was in little-endian order.
   val = byteswap(val);
 #endif
@@ -71,7 +71,7 @@ void write_u64(uint8_t *chars, uint64_t val) {
 }
 
 // credit  @aqrit
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR14
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
 uint32_t parse_eight_digits_unrolled(uint64_t val) {
   constexpr uint64_t mask = 0x000000FF000000FF;
   constexpr uint64_t mul1 = 0x000F424000000064; // 100 + (1000000ULL << 32)
@@ -82,37 +82,37 @@ uint32_t parse_eight_digits_unrolled(uint64_t val) {
   return uint32_t(val);
 }
 
-BOOST_FORCEINLINE constexpr
+FASTFLOAT_FORCEINLINE constexpr
 uint32_t parse_eight_digits_unrolled(const char16_t *)  noexcept  {
   return 0;
 }
 
-BOOST_FORCEINLINE constexpr
+FASTFLOAT_FORCEINLINE constexpr
 uint32_t parse_eight_digits_unrolled(const char32_t *)  noexcept  {
   return 0;
 }
 
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 uint32_t parse_eight_digits_unrolled(const char *chars)  noexcept  {
   return parse_eight_digits_unrolled(read_u64(chars));
 }
 
 // credit @aqrit
-BOOST_FORCEINLINE constexpr bool is_made_of_eight_digits_fast(uint64_t val)  noexcept  {
+FASTFLOAT_FORCEINLINE constexpr bool is_made_of_eight_digits_fast(uint64_t val)  noexcept  {
   return !((((val + 0x4646464646464646) | (val - 0x3030303030303030)) & 0x8080808080808080));
 }
 
-BOOST_FORCEINLINE constexpr
+FASTFLOAT_FORCEINLINE constexpr
 bool is_made_of_eight_digits_fast(const char16_t *)  noexcept  {
   return false;
 }
 
-BOOST_FORCEINLINE constexpr
+FASTFLOAT_FORCEINLINE constexpr
 bool is_made_of_eight_digits_fast(const char32_t *)  noexcept  {
   return false;
 }
 
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 bool is_made_of_eight_digits_fast(const char *chars)  noexcept  {
   return is_made_of_eight_digits_fast(read_u64(chars));
 }
@@ -134,7 +134,7 @@ using parsed_number_string = parsed_number_string_t<char>;
 // Assuming that you use no more than 19 digits, this will
 // parse an ASCII string.
 template <typename UC>
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 parsed_number_string_t<UC> parse_number_string(UC const *p, UC const * pend, parse_options_t<UC> options) noexcept {
   chars_format const fmt = options.format;
   UC const decimal_point = options.decimal_point;
@@ -143,7 +143,7 @@ parsed_number_string_t<UC> parse_number_string(UC const *p, UC const * pend, par
   answer.valid = false;
   answer.too_many_digits = false;
   answer.negative = (*p == UC('-'));
-#ifdef BOOST_CHARCONV_FASTFLOAT_ALLOWS_LEADING_PLUS // disabled by default
+#ifdef FASTFLOAT_ALLOWS_LEADING_PLUS // disabled by default
   if ((*p == UC('-')) || (*p == UC('+')))
 #else
   if (*p == UC('-')) // C++17 20.19.3.(7.1) explicitly forbids '+' sign here
@@ -283,6 +283,6 @@ parsed_number_string_t<UC> parse_number_string(UC const *p, UC const * pend, par
   return answer;
 }
 
-}}}} // namespace s
+} // namespace s
 
 #endif

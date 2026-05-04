@@ -5,13 +5,10 @@
 //
 // Derivative of: https://github.com/fastfloat/fast_float
 
-#ifndef BOOST_CHARCONV_DETAIL_FASTFLOAT_FLOAT_COMMON_HPP
-#define BOOST_CHARCONV_DETAIL_FASTFLOAT_FLOAT_COMMON_HPP
+#ifndef FASTFLOAT_FLOAT_COMMON_HPP
+#define FASTFLOAT_FLOAT_COMMON_HPP
 
-#include <boost/charconv/detail/fast_float/constexpr_feature_detect.hpp>
-#include <boost/charconv/detail/from_chars_result.hpp>
-#include <boost/charconv/detail/config.hpp>
-#include <boost/charconv/chars_format.hpp>
+#include "constexpr_feature_detect.hpp"
 #include <cfloat>
 #include <cstdint>
 #include <cassert>
@@ -19,8 +16,40 @@
 #include <type_traits>
 #include <system_error>
 
-namespace boost { namespace charconv { namespace detail { namespace fast_float {
+// Force-inline attribute (was BOOST_FORCEINLINE in the Boost adaptation).
+#if defined(__GNUC__) || defined(__clang__)
+#  define FASTFLOAT_FORCEINLINE __attribute__((always_inline)) inline
+#elif defined(_MSC_VER)
+#  define FASTFLOAT_FORCEINLINE __forceinline
+#else
+#  define FASTFLOAT_FORCEINLINE inline
+#endif
 
+namespace fast_float {
+
+// Floating-point number-format flag set (was boost::charconv::chars_format).
+enum class chars_format : unsigned {
+    scientific = 1 << 0,
+    fixed      = 1 << 1,
+    hex        = 1 << 2,
+    general    = fixed | scientific,
+};
+
+// Result of `from_chars` (was boost::charconv::detail::from_chars_result_t).
+template <typename UC>
+struct from_chars_result_t {
+    const UC* ptr;
+    std::errc ec;
+
+    friend constexpr bool operator==(const from_chars_result_t& a, const from_chars_result_t& b) noexcept {
+        return a.ptr == b.ptr && a.ec == b.ec;
+    }
+    friend constexpr bool operator!=(const from_chars_result_t& a, const from_chars_result_t& b) noexcept {
+        return !(a == b);
+    }
+    constexpr explicit operator bool() const noexcept { return ec == std::errc{}; }
+};
+using from_chars_result = from_chars_result_t<char>;
 
 template <typename UC>
 struct parse_options_t {
@@ -35,9 +64,9 @@ struct parse_options_t {
 };
 using parse_options = parse_options_t<char>;
 
-}}}}
+}
 
-#if BOOST_CHARCONV_FASTFLOAT_HAS_BIT_CAST
+#if FASTFLOAT_HAS_BIT_CAST
 #include <bit>
 #endif
 
@@ -46,11 +75,11 @@ using parse_options = parse_options_t<char>;
        || defined(__MINGW64__)                                          \
        || defined(__s390x__)                                            \
        || (defined(__ppc64__) || defined(__PPC64__) || defined(__ppc64le__) || defined(__PPC64LE__)) )
-#define BOOST_CHARCONV_FASTFLOAT_64BIT 1
+#define FASTFLOAT_64BIT 1
 #elif (defined(__i386) || defined(__i386__) || defined(_M_IX86)   \
      || defined(__arm__) || defined(_M_ARM) || defined(__ppc__)   \
      || defined(__MINGW32__) || defined(__EMSCRIPTEN__))
-#define BOOST_CHARCONV_FASTFLOAT_32BIT 1
+#define FASTFLOAT_32BIT 1
 #else
   // Need to check incrementally, since SIZE_MAX is a size_t, avoid overflow.
   // We can never tell the register width, but the SIZE_MAX is a good approximation.
@@ -58,9 +87,9 @@ using parse_options = parse_options_t<char>;
   #if SIZE_MAX == 0xffff
     #error Unknown platform (16-bit, unsupported)
   #elif SIZE_MAX == 0xffffffff
-    #define BOOST_CHARCONV_FASTFLOAT_32BIT 1
+    #define FASTFLOAT_32BIT 1
   #elif SIZE_MAX == 0xffffffffffffffff
-    #define BOOST_CHARCONV_FASTFLOAT_64BIT 1
+    #define FASTFLOAT_64BIT 1
   #else
     #error Unknown platform (not 32-bit, not 64-bit?)
   #endif
@@ -71,13 +100,13 @@ using parse_options = parse_options_t<char>;
 #endif
 
 #if defined(_MSC_VER) && !defined(__clang__)
-#define BOOST_CHARCONV_FASTFLOAT_VISUAL_STUDIO 1
+#define FASTFLOAT_VISUAL_STUDIO 1
 #endif
 
 #if defined __BYTE_ORDER__ && defined __ORDER_BIG_ENDIAN__
-#define BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define FASTFLOAT_IS_BIG_ENDIAN (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
 #elif defined _WIN32
-#define BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN 0
+#define FASTFLOAT_IS_BIG_ENDIAN 0
 #else
 #if defined(__APPLE__) || defined(__FreeBSD__)
 #include <machine/endian.h>
@@ -93,36 +122,36 @@ using parse_options = parse_options_t<char>;
 #
 #ifndef __BYTE_ORDER__
 // safe choice
-#define BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN 0
+#define FASTFLOAT_IS_BIG_ENDIAN 0
 #endif
 #
 #ifndef __ORDER_LITTLE_ENDIAN__
 // safe choice
-#define BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN 0
+#define FASTFLOAT_IS_BIG_ENDIAN 0
 #endif
 #
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#define BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN 0
+#define FASTFLOAT_IS_BIG_ENDIAN 0
 #else
-#define BOOST_CHARCONV_FASTFLOAT_IS_BIG_ENDIAN 1
+#define FASTFLOAT_IS_BIG_ENDIAN 1
 #endif
 #endif
 
-#ifndef BOOST_CHARCONV_FASTFLOAT_ASSERT
-#define BOOST_CHARCONV_FASTFLOAT_ASSERT(x)  { ((void)(x)); }
+#ifndef FASTFLOAT_ASSERT
+#define FASTFLOAT_ASSERT(x)  { ((void)(x)); }
 #endif
 
-#ifndef BOOST_CHARCONV_FASTFLOAT_DEBUG_ASSERT
-#define BOOST_CHARCONV_FASTFLOAT_DEBUG_ASSERT(x) { ((void)(x)); }
+#ifndef FASTFLOAT_DEBUG_ASSERT
+#define FASTFLOAT_DEBUG_ASSERT(x) { ((void)(x)); }
 #endif
 
 // rust style `try!()` macro, or `?` operator
-#define BOOST_CHARCONV_FASTFLOAT_TRY(x) { if (!(x)) return false; }
+#define FASTFLOAT_TRY(x) { if (!(x)) return false; }
 
-namespace boost { namespace charconv { namespace detail { namespace fast_float {
+namespace fast_float {
 
-BOOST_FORCEINLINE constexpr bool cpp20_and_in_constexpr() {
-#if BOOST_CHARCONV_FASTFLOAT_HAS_IS_CONSTANT_EVALUATED
+FASTFLOAT_FORCEINLINE constexpr bool cpp20_and_in_constexpr() {
+#if FASTFLOAT_HAS_IS_CONSTANT_EVALUATED
   return std::is_constant_evaluated();
 #else
   return false;
@@ -131,7 +160,7 @@ BOOST_FORCEINLINE constexpr bool cpp20_and_in_constexpr() {
 
 // Compares two ASCII strings in a case insensitive manner.
 template <typename UC>
-inline BOOST_CHARCONV_FASTFLOAT_CONSTEXPR14 bool
+inline FASTFLOAT_CONSTEXPR14 bool
 fastfloat_strncasecmp(UC const * input1, UC const * input2, size_t length) {
   char running_diff{0};
   for (size_t i = 0; i < length; ++i) {
@@ -156,8 +185,8 @@ struct span {
     return length;
   }
 
-  BOOST_CHARCONV_FASTFLOAT_CONSTEXPR14 const T& operator[](size_t index) const noexcept {
-    BOOST_CHARCONV_FASTFLOAT_DEBUG_ASSERT(index < length);
+  FASTFLOAT_CONSTEXPR14 const T& operator[](size_t index) const noexcept {
+    FASTFLOAT_DEBUG_ASSERT(index < length);
     return ptr[index];
   }
 };
@@ -170,7 +199,7 @@ struct value128 {
 };
 
 /* Helper C++11 constexpr generic implementation of leading_zeroes */
-BOOST_FORCEINLINE constexpr
+FASTFLOAT_FORCEINLINE constexpr
 int leading_zeroes_generic(uint64_t input_num, int last_bit = 0) {
   return (
     ((input_num & uint64_t(0xffffffff00000000)) && (input_num >>= 32, last_bit |= 32)),
@@ -184,13 +213,13 @@ int leading_zeroes_generic(uint64_t input_num, int last_bit = 0) {
 }
 
 /* result might be undefined when input_num is zero */
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 int leading_zeroes(uint64_t input_num) {
   assert(input_num > 0);
   if (cpp20_and_in_constexpr()) {
     return leading_zeroes_generic(input_num);
   }
-#ifdef BOOST_CHARCONV_FASTFLOAT_VISUAL_STUDIO
+#ifdef FASTFLOAT_VISUAL_STUDIO
   #if defined(_M_X64) || defined(_M_ARM64)
   unsigned long leading_zero = 0;
   // Search the mask data from most significant bit (MSB)
@@ -206,11 +235,11 @@ int leading_zeroes(uint64_t input_num) {
 }
 
 // slow emulation routine for 32-bit
-BOOST_FORCEINLINE constexpr uint64_t emulu(uint32_t x, uint32_t y) {
+FASTFLOAT_FORCEINLINE constexpr uint64_t emulu(uint32_t x, uint32_t y) {
     return x * static_cast<uint64_t>(y);
 }
 
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR14
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
 uint64_t umul128_generic(uint64_t ab, uint64_t cd, uint64_t *hi) {
   uint64_t ad = emulu(static_cast<uint32_t>(ab >> 32), static_cast<uint32_t>(cd));
   uint64_t bd = emulu(static_cast<uint32_t>(ab), static_cast<uint32_t>(cd));
@@ -222,21 +251,21 @@ uint64_t umul128_generic(uint64_t ab, uint64_t cd, uint64_t *hi) {
   return lo;
 }
 
-#ifdef BOOST_CHARCONV_FASTFLOAT_32BIT
+#ifdef FASTFLOAT_32BIT
 
 // slow emulation routine for 32-bit
 #if !defined(__MINGW64__)
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR14
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
 uint64_t _umul128(uint64_t ab, uint64_t cd, uint64_t *hi) {
   return umul128_generic(ab, cd, hi);
 }
 #endif // !__MINGW64__
 
-#endif // BOOST_CHARCONV_FASTFLOAT_32BIT
+#endif // FASTFLOAT_32BIT
 
 
 // compute 64-bit a*b
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 value128 full_multiplication(uint64_t a, uint64_t b) {
   if (cpp20_and_in_constexpr()) {
     value128 answer;
@@ -249,12 +278,12 @@ value128 full_multiplication(uint64_t a, uint64_t b) {
   // But MinGW on ARM64 doesn't have native support for 64-bit multiplications
   answer.high = __umulh(a, b);
   answer.low = a * b;
-#elif defined(BOOST_CHARCONV_FASTFLOAT_32BIT) ||                        \
+#elif defined(FASTFLOAT_32BIT) ||                        \
     (defined(_WIN64) && !defined(__clang__) && !defined(_M_ARM64))
   unsigned long long high;
   answer.low = _umul128(a, b, &high); // _umul128 not available on ARM64
   answer.high = static_cast<uint64_t>(high);
-#elif defined(BOOST_CHARCONV_FASTFLOAT_64BIT)
+#elif defined(FASTFLOAT_64BIT)
   __uint128_t r = (static_cast<__uint128_t>(a)) * b;
   answer.low = uint64_t(r);
   answer.high = uint64_t(r >> 64);
@@ -525,20 +554,20 @@ template <> inline constexpr binary_format<double>::equiv_uint
 }
 
 template<typename T>
-BOOST_FORCEINLINE BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
 void to_float(bool negative, adjusted_mantissa am, T &value) {
   using uint = typename binary_format<T>::equiv_uint;
   uint word = static_cast<uint>(am.mantissa);
   word |= uint(am.power2) << binary_format<T>::mantissa_explicit_bits();
   word |= uint(negative) << binary_format<T>::sign_index();
-#if BOOST_CHARCONV_FASTFLOAT_HAS_BIT_CAST
+#if FASTFLOAT_HAS_BIT_CAST
   value = std::bit_cast<T>(word);
 #else
   ::memcpy(&value, &word, sizeof(T));
 #endif
 }
 
-#ifdef BOOST_CHARCONV_FASTFLOAT_SKIP_WHITE_SPACE // disabled by default
+#ifdef FASTFLOAT_SKIP_WHITE_SPACE // disabled by default
 template <typename = void>
 struct space_lut {
   static constexpr bool value[] = {
@@ -623,6 +652,6 @@ constexpr char32_t const * str_const_inf<char32_t>()
     return U"infinity";
 }
 
-}}}} // namespaces
+} // namespaces
 
 #endif

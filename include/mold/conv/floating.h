@@ -15,10 +15,13 @@
  * on that choice and the backend may be swapped without breaking callers.
  */
 
-#include <span>
 #include <concepts>
+#include <span>
+#include <string_view>
+#include <system_error>
 #include "mold/util/error.h"
 #include "mold/conv/xjb64/impl.h"
+#include "mold/conv/eisel_lemire/fast_float.hpp"
 
 namespace mold {
 
@@ -86,6 +89,37 @@ constexpr error_t to_chars(std::span<char>& dst, T value)
     }
     char* end = to_chars_unsafe(dst.data(), value);
     dst = dst.subspan(size_t(end - dst.data()));
+    return error_t::ok;
+}
+
+/**
+ * @brief Parse a `T` value from the start of `src`.
+ *
+ * Accepts decimal and scientific (and hex via `0x`-prefix) IEEE-754 spellings.
+ * On success `src` is advanced past the consumed prefix.
+ *
+ * Backed by the Eisel-Lemire algorithm (`mold/conv/eisel_lemire/`).
+ *
+ * @tparam T `float` or `double`
+ * @param out Parsed value
+ * @param src Input view; advanced past consumed prefix on success
+ * @return `error_t::ok` | `invalid_argument` | `value_overflow`
+ */
+template<std::floating_point T>
+error_t to_floating(T& out, std::string_view& src)
+{
+    static_assert(sizeof(T) == 4 || sizeof(T) == 8, "Only float and double are supported");
+    if (src.empty()) {
+        return error_t::invalid_argument;
+    }
+    auto r = fast_float::from_chars(src.data(), src.data() + src.size(), out);
+    if (r.ec == std::errc::invalid_argument) {
+        return error_t::invalid_argument;
+    }
+    if (r.ec == std::errc::result_out_of_range) {
+        return error_t::value_overflow;
+    }
+    src.remove_prefix(size_t(r.ptr - src.data()));
     return error_t::ok;
 }
 

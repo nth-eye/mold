@@ -5,20 +5,20 @@
 //
 // Derivative of: https://github.com/fastfloat/fast_float
 
-#ifndef BOOST_CHARCONV_DETAIL_FASTFLOAT_PARSE_NUMBER_HPP
-#define BOOST_CHARCONV_DETAIL_FASTFLOAT_PARSE_NUMBER_HPP
+#ifndef FASTFLOAT_PARSE_NUMBER_HPP
+#define FASTFLOAT_PARSE_NUMBER_HPP
 
-#include <boost/charconv/detail/fast_float/ascii_number.hpp>
-#include <boost/charconv/detail/fast_float/decimal_to_binary.hpp>
-#include <boost/charconv/detail/fast_float/digit_comparison.hpp>
-#include <boost/charconv/detail/fast_float/float_common.hpp>
+#include "ascii_number.hpp"
+#include "decimal_to_binary.hpp"
+#include "digit_comparison.hpp"
+#include "float_common.hpp"
 
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <system_error>
 
-namespace boost { namespace charconv { namespace detail { namespace fast_float {
+namespace fast_float {
 
 
 namespace detail {
@@ -34,7 +34,7 @@ namespace detail {
 #endif
 
 template <typename T, typename UC>
-from_chars_result_t<UC> BOOST_CHARCONV_FASTFLOAT_CONSTEXPR14
+from_chars_result_t<UC> FASTFLOAT_CONSTEXPR14
 parse_infnan(UC const * first, UC const * last, T &value)  noexcept  {
   from_chars_result_t<UC> answer{};
   answer.ptr = first;
@@ -44,7 +44,7 @@ parse_infnan(UC const * first, UC const * last, T &value)  noexcept  {
       minusSign = true;
       ++first;
   }
-#ifdef BOOST_CHARCONV_FASTFLOAT_ALLOWS_LEADING_PLUS // disabled by default
+#ifdef FASTFLOAT_ALLOWS_LEADING_PLUS // disabled by default
   if (*first == UC('+')) {
       ++first;
   }
@@ -89,7 +89,7 @@ parse_infnan(UC const * first, UC const * last, T &value)  noexcept  {
  * It is the default on most system. This function is meant to be inexpensive.
  * Credit : @mwalcott3
  */
-BOOST_FORCEINLINE bool rounds_to_nearest() noexcept {
+FASTFLOAT_FORCEINLINE bool rounds_to_nearest() noexcept {
   // https://lemire.me/blog/2020/06/26/gcc-not-nearest/
 #if (FLT_EVAL_METHOD != 1) && (FLT_EVAL_METHOD != 0)
   return false;
@@ -127,7 +127,7 @@ BOOST_FORCEINLINE bool rounds_to_nearest() noexcept {
   //
   // Note: This may fail to be accurate if fast-math has been
   // enabled, as rounding conventions may not apply.
-  #ifdef BOOST_CHARCONV_FASTFLOAT_VISUAL_STUDIO
+  #ifdef FASTFLOAT_VISUAL_STUDIO
   #   pragma warning(push)
   //  todo: is there a VS warning?
   //  see https://stackoverflow.com/questions/46079446/is-there-a-warning-for-floating-point-equality-checking-in-visual-studio-2013
@@ -139,7 +139,7 @@ BOOST_FORCEINLINE bool rounds_to_nearest() noexcept {
   #   pragma GCC diagnostic ignored "-Wfloat-equal"
   #endif
   return (fmini + 1.0f == 1.0f - fmini);
-  #ifdef BOOST_CHARCONV_FASTFLOAT_VISUAL_STUDIO
+  #ifdef FASTFLOAT_VISUAL_STUDIO
   #   pragma warning(pop)
   #elif defined(__clang__)
   #   pragma clang diagnostic pop
@@ -151,14 +151,14 @@ BOOST_FORCEINLINE bool rounds_to_nearest() noexcept {
 } // namespace detail
 
 template<typename T, typename UC>
-BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_CONSTEXPR20
 from_chars_result_t<UC> from_chars(UC const * first, UC const * last,
                              T &value, chars_format fmt /*= chars_format::general*/)  noexcept  {
   return from_chars_advanced(first, last, value, parse_options_t<UC>{fmt});
 }
 
 template<typename T, typename UC>
-BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_CONSTEXPR20
 from_chars_result_t<UC> from_chars_advanced(UC const * first, UC const * last,
                                       T &value, parse_options_t<UC> options)  noexcept  {
 
@@ -169,7 +169,7 @@ from_chars_result_t<UC> from_chars_advanced(UC const * first, UC const * last,
                  std::is_same<UC, char32_t>::value , "only char, wchar_t, char16_t and char32_t are supported");
 
   from_chars_result_t<UC> answer;
-#ifdef BOOST_CHARCONV_FASTFLOAT_SKIP_WHITE_SPACE  // disabled by default
+#ifdef FASTFLOAT_SKIP_WHITE_SPACE  // disabled by default
   while ((first != last) && fast_float::is_space(uint8_t(*first))) {
     first++;
   }
@@ -242,6 +242,6 @@ from_chars_result_t<UC> from_chars_advanced(UC const * first, UC const * last,
   return answer;
 }
 
-}}}} // namespace fast_float
+} // namespace fast_float
 
 #endif

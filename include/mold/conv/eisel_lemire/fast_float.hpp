@@ -5,12 +5,12 @@
 //
 // Derivative of: https://github.com/fastfloat/fast_float
 
-#ifndef BOOST_CHARCONV_DETAIL_FASTFLOAT_FAST_FLOAT_HPP
-#define BOOST_CHARCONV_DETAIL_FASTFLOAT_FAST_FLOAT_HPP
+#ifndef FASTFLOAT_FAST_FLOAT_HPP
+#define FASTFLOAT_FAST_FLOAT_HPP
 
-#include <boost/charconv/detail/fast_float/float_common.hpp>
+#include "float_common.hpp"
 
-namespace boost { namespace charconv { namespace detail { namespace fast_float {
+namespace fast_float {
 /**
  * This function parses the character sequence [first,last) for a number. It parses floating-point numbers expecting
  * a locale-independent format equivalent to what is used by std::strtod in the default ("C") locale.
@@ -31,7 +31,7 @@ namespace boost { namespace charconv { namespace detail { namespace fast_float {
  * The default is  `fast_float::chars_format::general` which allows both `fixed` and `scientific`.
  */
 template<typename T, typename UC = char>
-BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_CONSTEXPR20
 from_chars_result_t<UC> from_chars(UC const * first, UC const * last,
                              T &value, chars_format fmt = chars_format::general)  noexcept;
 
@@ -39,10 +39,10 @@ from_chars_result_t<UC> from_chars(UC const * first, UC const * last,
  * Like from_chars, but accepts an `options` argument to govern number parsing.
  */
 template<typename T, typename UC = char>
-BOOST_CHARCONV_FASTFLOAT_CONSTEXPR20
+FASTFLOAT_CONSTEXPR20
 from_chars_result_t<UC> from_chars_advanced(UC const * first, UC const * last,
                                       T &value, parse_options_t<UC> options)  noexcept;
 
-}}}} // namespace fast_float
-#include <boost/charconv/detail/fast_float/parse_number.hpp>
-#endif // BOOST_CHARCONV_FASTFLOAT_FAST_FLOAT_H
+} // namespace fast_float
+#include "parse_number.hpp"
+#endif // FASTFLOAT_FAST_FLOAT_H

@@ -10,6 +10,7 @@ using mold::error_t;
 using mold::float_max_chars;
 using mold::to_chars;
 using mold::to_chars_unsafe;
+using mold::to_floating;
 
 namespace {
 
@@ -244,4 +245,103 @@ TEST_CASE("to_chars is constexpr")
         return end > buf && buf[0] == '1';
     }();
     static_assert(compile_time_unsafe, "to_chars_unsafe(float) must be constexpr");
+}
+
+// --------------------------------------------------------------------
+// to_floating — string → IEEE-754 (Eisel-Lemire backend).
+// --------------------------------------------------------------------
+
+TEST_CASE("to_floating parses basic finite doubles")
+{
+    double v = 0;
+    std::string_view sv = "3.14159";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 3.14159);
+    CHECK(sv.empty());
+
+    sv = "-0.5";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == -0.5);
+
+    sv = "1e10";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1e10);
+
+    sv = "0";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 0.0);
+}
+
+TEST_CASE("to_floating parses basic finite floats")
+{
+    float f = 0;
+    std::string_view sv = "3.14";
+    REQUIRE(to_floating(f, sv) == error_t::ok);
+    CHECK(f == 3.14f);
+}
+
+TEST_CASE("to_floating round-trips with to_chars (double)")
+{
+    char buf[64];
+    double values[] = {
+        0.0, -0.0, 1.0, -1.0, 0.5, -0.5,
+        0.1, 0.2, 0.3, 3.141592653589793, 2.718281828459045,
+        1e-100, 1e100, 1.7976931348623157e+308, 2.2250738585072014e-308,
+        9007199254740992.0, 9007199254740993.0,
+    };
+    for (double in : values) {
+        char* end = to_chars_unsafe(buf, in);
+        std::string_view sv{buf, size_t(end - buf)};
+        double out = 0;
+        REQUIRE(to_floating(out, sv) == error_t::ok);
+        // Bit-exact round-trip.
+        CHECK(std::bit_cast<uint64_t>(out) == std::bit_cast<uint64_t>(in));
+    }
+}
+
+TEST_CASE("to_floating round-trips with to_chars (float)")
+{
+    char buf[64];
+    float values[] = {
+        0.0f, -0.0f, 1.0f, -1.0f, 0.5f, -0.5f,
+        3.1415927f, 1e-30f, 1e30f, 3.4028235e+38f, 1.1754944e-38f,
+    };
+    for (float in : values) {
+        char* end = to_chars_unsafe(buf, in);
+        std::string_view sv{buf, size_t(end - buf)};
+        float out = 0;
+        REQUIRE(to_floating(out, sv) == error_t::ok);
+        CHECK(std::bit_cast<uint32_t>(out) == std::bit_cast<uint32_t>(in));
+    }
+}
+
+TEST_CASE("to_floating rejects empty input")
+{
+    double v = 0;
+    std::string_view sv = "";
+    CHECK(to_floating(v, sv) == error_t::invalid_argument);
+}
+
+TEST_CASE("to_floating rejects garbage")
+{
+    double v = 0;
+    std::string_view sv = "abc";
+    CHECK(to_floating(v, sv) == error_t::invalid_argument);
+    CHECK(sv == "abc");  // src untouched on error
+}
+
+TEST_CASE("to_floating reports value_overflow on absurd magnitudes")
+{
+    double v = 0;
+    std::string_view sv = "1e500";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+}
+
+TEST_CASE("to_floating consumes prefix only, leaves trailing chars")
+{
+    double v = 0;
+    std::string_view sv = "12.5xyz";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 12.5);
+    CHECK(sv == "xyz");
 }

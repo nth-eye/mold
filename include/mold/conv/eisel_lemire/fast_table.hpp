@@ -5,13 +5,13 @@
 //
 // Derivative of: https://github.com/fastfloat/fast_float
 
-#ifndef BOOST_CHARCONV_DETAIL_FASTFLOAT_FAST_TABLE_HPP
-#define BOOST_CHARCONV_DETAIL_FASTFLOAT_FAST_TABLE_HPP
+#ifndef FASTFLOAT_FAST_TABLE_HPP
+#define FASTFLOAT_FAST_TABLE_HPP
 
-#include <boost/charconv/detail/fast_float/float_common.hpp>
+#include "float_common.hpp"
 #include <cstdint>
 
-namespace boost { namespace charconv { namespace detail { namespace fast_float {
+namespace fast_float {
 
 /**
  * When mapping numbers from decimal to binary,
@@ -703,6 +703,6 @@ constexpr uint64_t powers_template<unused>::power_of_five_128[number_of_entries]
 
 using powers = powers_template<>;
 
-}}}} // namespace fast_float
+} // namespace fast_float
 
 #endif
