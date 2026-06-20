@@ -8,12 +8,12 @@
 #ifndef FASTFLOAT_FLOAT_COMMON_HPP
 #define FASTFLOAT_FLOAT_COMMON_HPP
 
-#include "constexpr_feature_detect.hpp"
-#include "mold/conv/common.h"
+#include "mold/conv/math.h"
 #include <cfloat>
 #include <cstdint>
 #include <cassert>
 #include <cstring>
+#include <span>
 #include <type_traits>
 #include <system_error>
 
@@ -26,7 +26,7 @@
 #  define FASTFLOAT_FORCEINLINE inline
 #endif
 
-namespace fast_float {
+namespace mold::eisel_lemire {
 
 // Floating-point number-format flag set (was boost::charconv::chars_format).
 enum class chars_format : unsigned {
@@ -36,40 +36,43 @@ enum class chars_format : unsigned {
     general    = fixed | scientific,
 };
 
+constexpr chars_format operator|(chars_format a, chars_format b) noexcept {
+    return chars_format(static_cast<unsigned>(a) | static_cast<unsigned>(b));
+}
+// Test whether `flag` is set in `f`. Replaces the
+// `static_cast<unsigned>(fmt) & static_cast<unsigned>(chars_format::X)` pattern.
+constexpr bool has(chars_format f, chars_format flag) noexcept {
+    return (static_cast<unsigned>(f) & static_cast<unsigned>(flag)) != 0;
+}
+
 // Result of `from_chars` (was boost::charconv::detail::from_chars_result_t).
-template <typename UC>
-struct from_chars_result_t {
-    const UC* ptr;
+struct from_chars_result {
+    const char* ptr;
     std::errc ec;
 
-    friend constexpr bool operator==(const from_chars_result_t& a, const from_chars_result_t& b) noexcept {
+    friend constexpr bool operator==(const from_chars_result& a, const from_chars_result& b) noexcept {
         return a.ptr == b.ptr && a.ec == b.ec;
     }
-    friend constexpr bool operator!=(const from_chars_result_t& a, const from_chars_result_t& b) noexcept {
+    friend constexpr bool operator!=(const from_chars_result& a, const from_chars_result& b) noexcept {
         return !(a == b);
     }
     constexpr explicit operator bool() const noexcept { return ec == std::errc{}; }
 };
-using from_chars_result = from_chars_result_t<char>;
 
-template <typename UC>
-struct parse_options_t {
-  constexpr explicit parse_options_t(chars_format fmt = chars_format::general,
-    UC dot = UC('.'))
+struct parse_options {
+  constexpr explicit parse_options(chars_format fmt = chars_format::general,
+    char dot = '.')
     : format(fmt), decimal_point(dot) {}
 
   /** Which number formats are accepted */
   chars_format format;
   /** The character used as decimal point */
-  UC decimal_point;
+  char decimal_point;
 };
-using parse_options = parse_options_t<char>;
 
 }
 
-#if FASTFLOAT_HAS_BIT_CAST
 #include <bit>
-#endif
 
 #if (defined(__x86_64) || defined(__x86_64__) || defined(_M_X64)   \
        || defined(__amd64) || defined(__aarch64__) || defined(_M_ARM64) \
@@ -100,44 +103,6 @@ using parse_options = parse_options_t<char>;
 #include <intrin.h>
 #endif
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#define FASTFLOAT_VISUAL_STUDIO 1
-#endif
-
-#if defined __BYTE_ORDER__ && defined __ORDER_BIG_ENDIAN__
-#define FASTFLOAT_IS_BIG_ENDIAN (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
-#elif defined _WIN32
-#define FASTFLOAT_IS_BIG_ENDIAN 0
-#else
-#if defined(__APPLE__) || defined(__FreeBSD__)
-#include <machine/endian.h>
-#elif defined(sun) || defined(__sun)
-#include <sys/byteorder.h>
-#else
-#ifdef __has_include
-#if __has_include(<endian.h>)
-#include <endian.h>
-#endif //__has_include(<endian.h>)
-#endif //__has_include
-#endif
-#
-#ifndef __BYTE_ORDER__
-// safe choice
-#define FASTFLOAT_IS_BIG_ENDIAN 0
-#endif
-#
-#ifndef __ORDER_LITTLE_ENDIAN__
-// safe choice
-#define FASTFLOAT_IS_BIG_ENDIAN 0
-#endif
-#
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#define FASTFLOAT_IS_BIG_ENDIAN 0
-#else
-#define FASTFLOAT_IS_BIG_ENDIAN 1
-#endif
-#endif
-
 #ifndef FASTFLOAT_ASSERT
 #define FASTFLOAT_ASSERT(x)  { ((void)(x)); }
 #endif
@@ -149,23 +114,19 @@ using parse_options = parse_options_t<char>;
 // rust style `try!()` macro, or `?` operator
 #define FASTFLOAT_TRY(x) { if (!(x)) return false; }
 
-namespace fast_float {
+namespace mold::eisel_lemire {
 
-FASTFLOAT_FORCEINLINE constexpr bool cpp20_and_in_constexpr() {
-#if FASTFLOAT_HAS_IS_CONSTANT_EVALUATED
-  return std::is_constant_evaluated();
-#else
-  return false;
-#endif
-}
+// Sibling namespace lookup doesn't auto-discover; this brings the math
+// primitives (`byteswap64`, `full_multiplication`, etc.) into unqualified
+// scope across all eisel_lemire files that reopen this namespace.
+using namespace mold::math;
 
 // Compares two ASCII strings in a case insensitive manner.
-template <typename UC>
-inline FASTFLOAT_CONSTEXPR14 bool
-fastfloat_strncasecmp(UC const * input1, UC const * input2, size_t length) {
+inline constexpr bool fastfloat_strncasecmp(const char* input1, const char* input2, size_t length)
+{
   char running_diff{0};
   for (size_t i = 0; i < length; ++i) {
-    running_diff |= (char(input1[i]) ^ char(input2[i]));
+    running_diff |= input1[i] ^ input2[i];
   }
   return (running_diff == 0) || (running_diff == 32);
 }
@@ -174,38 +135,12 @@ fastfloat_strncasecmp(UC const * input1, UC const * input2, size_t length) {
 #error "FLT_EVAL_METHOD should be defined, please include cfloat."
 #endif
 
-// a pointer and a length to a contiguous block of memory
-template <typename T>
-struct span {
-  const T* ptr;
-  size_t length;
-  constexpr span(const T* _ptr, size_t _length) : ptr(_ptr), length(_length) {}
-  constexpr span() : ptr(nullptr), length(0) {}
 
-  constexpr size_t len() const noexcept {
-    return length;
-  }
-
-  FASTFLOAT_CONSTEXPR14 const T& operator[](size_t index) const noexcept {
-    FASTFLOAT_DEBUG_ASSERT(index < length);
-    return ptr[index];
-  }
-};
-
-using mold::conv::uint128_t;
-using mold::conv::full_multiplication;
-using mold::conv::u64_lz_bits;
 
 struct adjusted_mantissa {
   uint64_t mantissa{0};
-  int32_t power2{0}; // a negative value indicates an invalid result
-  adjusted_mantissa() = default;
-  constexpr bool operator==(const adjusted_mantissa &o) const {
-    return mantissa == o.mantissa && power2 == o.power2;
-  }
-  constexpr bool operator!=(const adjusted_mantissa &o) const {
-    return mantissa != o.mantissa || power2 != o.power2;
-  }
+  int32_t  power2{0}; // a negative value indicates an invalid result
+  friend constexpr bool operator==(const adjusted_mantissa&, const adjusted_mantissa&) = default;
 };
 
 // Bias so we can get the real exponent with an invalid adjusted_mantissa.
@@ -214,8 +149,7 @@ constexpr static int32_t invalid_am_bias = -0x8000;
 // used for binary_format_lookup_tables<T>::max_mantissa
 constexpr uint64_t constant_55555 = 5 * 5 * 5 * 5 * 5;
 
-template <typename T, typename U = void>
-struct binary_format_lookup_tables;
+template <typename T> struct binary_format_lookup_tables;
 
 template <typename T> struct binary_format : binary_format_lookup_tables<T> {
   using equiv_uint = typename std::conditional<sizeof(T) == 4, uint32_t, uint64_t>::type;
@@ -239,15 +173,15 @@ template <typename T> struct binary_format : binary_format_lookup_tables<T> {
   static inline constexpr equiv_uint hidden_bit_mask();
 };
 
-template <typename U>
-struct binary_format_lookup_tables<double, U> {
+template <>
+struct binary_format_lookup_tables<double> {
   static constexpr double powers_of_ten[] = {
       1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
       1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
 
   // Largest integer value v so that (5**index * v) <= 1<<53.
   // 0x10000000000000 == 1 << 53
-  static constexpr std::uint64_t max_mantissa[] = {
+  static constexpr uint64_t max_mantissa[] = {
     UINT64_C(0x10000000000000),
     UINT64_C(0x10000000000000) / UINT64_C(5),
     UINT64_C(0x10000000000000) / (UINT64_C(5) * UINT64_C(5)),
@@ -274,14 +208,8 @@ struct binary_format_lookup_tables<double, U> {
     UINT64_C(0x10000000000000) / (constant_55555 * constant_55555 * constant_55555 * constant_55555 * UINT64_C(5) * UINT64_C(5) * UINT64_C(5) * UINT64_C(5))};
 };
 
-template <typename U>
-constexpr double binary_format_lookup_tables<double, U>::powers_of_ten[];
-
-template <typename U>
-constexpr uint64_t binary_format_lookup_tables<double, U>::max_mantissa[];
-
-template <typename U>
-struct binary_format_lookup_tables<float, U> {
+template <>
+struct binary_format_lookup_tables<float> {
   static constexpr float powers_of_ten[] = {1e0f, 1e1f, 1e2f, 1e3f, 1e4f, 1e5f,
                                      1e6f, 1e7f, 1e8f, 1e9f, 1e10f};
 
@@ -301,12 +229,6 @@ struct binary_format_lookup_tables<float, U> {
     UINT64_C(0x1000000) / (constant_55555 * constant_55555),
     UINT64_C(0x1000000) / (constant_55555 * constant_55555 * UINT64_C(5))};
 };
-
-template <typename U>
-constexpr float binary_format_lookup_tables<float, U>::powers_of_ten[];
-
-template <typename U>
-constexpr uint64_t binary_format_lookup_tables<float, U>::max_mantissa[];
 
 template <> inline constexpr int binary_format<double>::min_exponent_fast_path() {
 #if (FLT_EVAL_METHOD != 1) && (FLT_EVAL_METHOD != 0)
@@ -457,103 +379,17 @@ template <> inline constexpr binary_format<double>::equiv_uint
 }
 
 template<typename T>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-void to_float(bool negative, adjusted_mantissa am, T &value) {
+FASTFLOAT_FORCEINLINE constexpr void to_float(bool negative, adjusted_mantissa am, T &value)
+{
   using uint = typename binary_format<T>::equiv_uint;
   uint word = static_cast<uint>(am.mantissa);
   word |= uint(am.power2) << binary_format<T>::mantissa_explicit_bits();
   word |= uint(negative) << binary_format<T>::sign_index();
-#if FASTFLOAT_HAS_BIT_CAST
   value = std::bit_cast<T>(word);
-#else
-  ::memcpy(&value, &word, sizeof(T));
-#endif
 }
 
-#ifdef FASTFLOAT_SKIP_WHITE_SPACE // disabled by default
-template <typename = void>
-struct space_lut {
-  static constexpr bool value[] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-};
-
-template <typename T>
-constexpr bool space_lut<T>::value[];
-
-inline constexpr bool is_space(uint8_t c) { return space_lut<>::value[c]; }
-#endif
-
-template<typename UC>
-static constexpr uint64_t int_cmp_zeros()
-{
-    static_assert((sizeof(UC) == 1) || (sizeof(UC) == 2) || (sizeof(UC) == 4), "Unsupported character size");
-    return (sizeof(UC) == 1) ? 0x3030303030303030 : (sizeof(UC) == 2) ? (uint64_t(UC('0')) << 48 | uint64_t(UC('0')) << 32 | uint64_t(UC('0')) << 16 | UC('0')) : (uint64_t(UC('0')) << 32 | UC('0'));
-}
-template<typename UC>
-static constexpr int int_cmp_len()
-{
-    return sizeof(uint64_t) / sizeof(UC);
-}
-template<typename UC>
-static constexpr UC const * str_const_nan()
-{
-    return nullptr;
-}
-template<>
-constexpr char const * str_const_nan<char>()
-{
-    return "nan";
-}
-template<>
-constexpr wchar_t const * str_const_nan<wchar_t>()
-{
-    return L"nan";
-}
-template<>
-constexpr char16_t const * str_const_nan<char16_t>()
-{
-    return u"nan";
-}
-template<>
-constexpr char32_t const * str_const_nan<char32_t>()
-{
-    return U"nan";
-}
-template<typename UC>
-static constexpr UC const * str_const_inf()
-{
-    return nullptr;
-}
-template<>
-constexpr char const * str_const_inf<char>()
-{
-    return "infinity";
-}
-template<>
-constexpr wchar_t const * str_const_inf<wchar_t>()
-{
-    return L"infinity";
-}
-template<>
-constexpr char16_t const * str_const_inf<char16_t>()
-{
-    return u"infinity";
-}
-template<>
-constexpr char32_t const * str_const_inf<char32_t>()
-{
-    return U"infinity";
-}
+constexpr char const * str_const_nan() { return "nan"; }
+constexpr char const * str_const_inf() { return "infinity"; }
 
 } // namespaces
 

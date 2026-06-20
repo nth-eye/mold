@@ -14,6 +14,7 @@
 #include <string_view>
 #include <type_traits>
 #include "mold/util/error.h"
+#include "mold/conv/math.h"
 
 namespace mold {
 namespace detail {
@@ -65,16 +66,6 @@ inline constexpr uint8_t ascii_to_digit[256] = {
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 };
 
-inline constexpr uint64_t pow10_table[20] = {
-    1ull,                   10ull,                100ull,
-    1000ull,                10000ull,             100000ull,
-    1000000ull,             10000000ull,          100000000ull,
-    1000000000ull,          10000000000ull,       100000000000ull,
-    1000000000000ull,       10000000000000ull,    100000000000000ull,
-    1000000000000000ull,    10000000000000000ull, 100000000000000000ull,
-    1000000000000000000ull, 10000000000000000000ull,
-};
-
 /**
  * @brief True iff `base` is a valid radix for `to_chars` / `to_integer`.
  *
@@ -97,7 +88,7 @@ constexpr size_t uint_length_decimal(std::unsigned_integral auto x)
     if (x) {
         int bw = std::bit_width(x);
         int approx = (bw * 1233) >> 12;
-        return size_t(approx) + (uint64_t(x) >= pow10_table[approx]);
+        return size_t(approx) + (uint64_t(x) >= math::pow10_table[approx]);
     }
     return 1;
 }

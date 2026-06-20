@@ -41,8 +41,7 @@ macros (`BOOST_CHARCONV_FASTFLOAT_*`). Before integration:
 | `digit_comparison.hpp` | 442 | Slow-path digit-by-digit comparison |
 | `fast_table.hpp` | __708__ | __pow10 lookup table — ~10 KB rodata__ |
 | `float_common.hpp` | 628 | Shared types and utilities |
-| `constexpr_feature_detect.hpp` | 47 | Compile-time feature gates |
-| __Total__ | __3 227__ | |
+| __Total__ | __3 180__ | |
 
 ## Compactness target
 

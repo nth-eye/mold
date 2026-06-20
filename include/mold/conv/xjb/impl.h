@@ -1,5 +1,5 @@
-#ifndef MOLD_CONV_XJB64_IMPL_H
-#define MOLD_CONV_XJB64_IMPL_H
+#ifndef MOLD_CONV_XJB_IMPL_H
+#define MOLD_CONV_XJB_IMPL_H
 
 // author : xjb
 // src : github.com/xjb714/xjb
@@ -7,7 +7,7 @@
 
 // todo : big-endian support, msvc support, optimize for performance, add comments, reduce code size, etc.
 
-#include "mold/conv/common.h"
+#include "mold/conv/math.h"
 #include <cstdint>
 #include <cstring>
 #include <bit>
@@ -62,8 +62,9 @@
 #include <intrin.h> // __lzcnt64/_umul128/__umulh
 #endif
 
-namespace xjb_cx {
-namespace detail {
+namespace mold::xjb {
+
+using namespace mold::math;
 
 #if defined(__SIZEOF_INT128__)
 using u128 = __uint128_t; // msvc not support
@@ -122,67 +123,12 @@ constexpr void cmemmove(char* dst, const char* src, size_t len) noexcept
     }
 }
 
-/**
-* @brief Compile-time-known endianness probe.
-*
-* Replaces xjb's runtime `*(char*)&n == 1` check, which isn't constexpr.
-* Used by xjb's algorithm at sites that branch on endianness; the
-* store/load helpers below don't need it because their byte order is
-* implicit in `std::bit_cast`.
-*
-* @return `true` on little-endian hosts
-*/
-constexpr bool host_is_little_endian() noexcept
-{
-    return std::endian::native == std::endian::little;
-}
 
-using mold::conv::double_bits;
-using mold::conv::float_bits;
-using mold::conv::u64_lz_bits;
-using mold::conv::u64_tz_bits;
-
-/**
-* @brief Store a `uint64_t` as host-endian bytes.
-*
-* Equivalent to `memcpy(dst, &v, 8)` but constexpr-evaluable. The byte
-* order is implicit in the `bit_cast` — the bytes come out in their native
-* in-memory layout, which is host-endian by definition.
-*
-* @param dst Output pointer; 8 bytes written
-* @param v Value to store
-*/
-constexpr void store_u64_host(char* dst, uint64_t v) noexcept
-{
-    auto bytes = std::bit_cast<std::array<char, 8>>(v);
-    std::copy(bytes.begin(), bytes.end(), dst);
-}
-
-/**
-* @brief Store a `uint32_t` as host-endian bytes.
-*
-* @param dst Output pointer; 4 bytes written
-* @param v Value to store
-*/
+// xjb-only: 4-byte host-endian store. No second user, kept local.
 constexpr void store_u32_host(char* dst, uint32_t v) noexcept
 {
     auto bytes = std::bit_cast<std::array<char, 4>>(v);
     std::copy(bytes.begin(), bytes.end(), dst);
-}
-
-/**
-* @brief Load a host-endian `uint64_t` from a byte buffer.
-*
-* Inverse of `store_u64_host`.
-*
-* @param src Input pointer; 8 bytes read
-* @return Loaded value
-*/
-constexpr uint64_t load_u64_host(const char* src) noexcept
-{
-    std::array<char, 8> bytes{};
-    std::copy(src, src + 8, bytes.begin());
-    return std::bit_cast<uint64_t>(bytes);
 }
 
 /**
@@ -209,8 +155,6 @@ constexpr void asm_keep_in_register([[maybe_unused]] T& x) noexcept
     }
 }
 
-using mold::conv::umul128_hi64;
-
 // 128-bit × 64-bit multiplication, returning the high 128 bits of the
 // 192-bit product. No fast_float counterpart — used only by xjb's dtoa.
 constexpr void mul_u128_u64_high128(
@@ -225,8 +169,8 @@ constexpr void mul_u128_u64_high128(
     *result_high = uint64_t(r >> 64);
     *result_mid  = uint64_t(r);
 #else
-    auto lp = mold::conv::full_multiplication(a_low, b);
-    auto hp = mold::conv::full_multiplication(a_high, b);
+    auto lp = math::full_multiplication(a_low, b);
+    auto hp = math::full_multiplication(a_high, b);
     *result_mid  = lp.high + hp.low;
     *result_high = hp.high + (*result_mid < lp.high);
 #endif
@@ -235,12 +179,7 @@ constexpr void mul_u128_u64_high128(
 // (a * b + c) >> 64 — multiply-add high.
 constexpr uint64_t u128_madd_hi64(uint64_t a, uint64_t b, uint64_t c)
 {
-#if defined(__SIZEOF_INT128__)
-    return uint64_t((u128(a) * b + c) >> 64);
-#else
-    auto p = mold::conv::full_multiplication(a, b);
-    return p.high + ((p.low + c) < c);
-#endif
+    return math::mul_add_128(a, b, c).high;
 }
 
 struct shortest_ascii16_t {
@@ -329,20 +268,6 @@ inline constexpr struct const_value_float_t constants_float_xjb_comp = {
 };
 /* const value table for double to string : end */
 
-constexpr uint64_t byteswap64(uint64_t x)
-{
-#if defined(__has_builtin) && __has_builtin(__builtin_bswap64)
-    return __builtin_bswap64(x);
-#elif defined(_MSC_VER)
-    return _byteswap_uint64(x);
-#else
-    return ((x & 0xff00000000000000) >> 56) | ((x & 0x00ff000000000000) >> 40) |
-        ((x & 0x0000ff0000000000) >> 24) | ((x & 0x000000ff00000000) >> 8) |
-        ((x & 0x00000000ff000000) << 8) | ((x & 0x0000000000ff0000) << 24) |
-        ((x & 0x000000000000ff00) << 40) | ((x & 0x00000000000000ff) << 56);
-#endif
-}
-
 constexpr uint64_t cmov_branchless(uint64_t condition, uint64_t true_value, uint64_t false_value)
 {
     // On real-GCC + amd64 the explicit `cmovne` asm reliably beats
@@ -380,7 +305,7 @@ constexpr uint64_t compute_float_dec_sig_len(uint64_t up_down, int tz, uint64_t 
 constexpr shortest_ascii16_t to_ascii16(char *buf, const uint64_t m, const uint64_t up_down, const uint64_t D17, const struct const_value_double_t *cv)
 {
     // m range : [1, 1e16 - 1] ; m = abcdefgh * 10^8 + ijklmnop
-    const uint64_t ZERO = 0x3030303030303030ull;
+    const uint64_t ZERO = broadcast_byte_u64('0');
     // uint32_t abcdefgh = ((__uint128_t)m * cv->mul_const) >> 90;
     uint32_t abcdefgh = umul128_hi64(m, cv->mul_const) >> (90 - 64);
     int64_t hundred_million = cv->hundred_million;
@@ -547,7 +472,7 @@ constexpr shortest_ascii16_t to_ascii16(char *buf, const uint64_t m, const uint6
 constexpr shortest_ascii8_t to_ascii8(const uint64_t m, const uint32_t up_down, uint32_t &lz, [[maybe_unused]] const struct const_value_float_t *c = nullptr)
 {
     // m range : [0, 1e8 - 1] ; m = abcdefgh
-    const uint64_t ZERO = 0x3030303030303030;
+    const uint64_t ZERO = broadcast_byte_u64('0');
 #if HAS_NEON
     // u64 abcd_efgh = m + c->m * ((m * (u128)c->div10000) >> 64);
     int32x2_t tenthousands = vcreate_u64(m + c->m * ((m * (u128)c->div10000) >> 64));
@@ -761,14 +686,11 @@ inline constexpr u64 pow10_base_table_pow5[5 + 2 + 1] = {
     (125ull << 24) + (25ull << 16) + (5ull << 8) + 1ull,
 };
 
-}
-
 [[gnu::flatten]] constexpr char* xjb64_comp(double v, char* buf)
 {
-    using namespace detail;
     // require buf size >= 33 byte
     const struct const_value_double_t *cv = &constants_double_xjb_comp;
-    u64 vi = double_bits(v);
+    u64 vi = math::fp64_bits(v);
     *buf = '-';
     buf += vi >> 63;
     u64 ieee_significand = vi & ((1ull << 52) - 1);
@@ -931,7 +853,7 @@ inline constexpr u64 pow10_base_table_pow5[5 + 2 + 1] = {
         pow10_hi = calc_pow5_rlz(get_e10);
 #endif
         u64 cb = c << (h + 1 + offset);
-        auto p = mold::conv::full_multiplication(cb, pow10_hi);
+        auto p = math::full_multiplication(cb, pow10_hi);
         hi64 = p.high;
         lo64 = p.low;
     }
@@ -1062,7 +984,7 @@ inline constexpr u64 pow10_base_table_pow5[5 + 2 + 1] = {
 
 [[gnu::flatten]] constexpr char* xjb32_comp(float v, char* buf)
 {
-    using namespace detail;
+    
     const struct const_value_float_t *c = &constants_float_xjb_comp;
     //const struct const_value_float_t *c = &float_table.constants_float_xjb_comp;
     //const struct float_table_comp_t *t = &float_table_comp;
@@ -1070,7 +992,7 @@ inline constexpr u64 pow10_base_table_pow5[5 + 2 + 1] = {
 // #if defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__)) // for arm64 processor , fewer instructions , MSVC not support inline asm
 // 		asm("" : "+r"(c));											  // read constant values from memory to register
 // #endif
-    u32 vi = float_bits(v);
+    u32 vi = math::fp32_bits(v);
     buf[0] = '-';
     buf += vi >> 31;
     u32 sig = vi & ((1 << 23) - 1);

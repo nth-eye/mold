@@ -16,22 +16,14 @@
 #include <cstring>
 #include <iterator>
 
-namespace fast_float {
-
-// 1e0 to 1e19
-constexpr static uint64_t powers_of_ten_uint64[] = {
-    1UL, 10UL, 100UL, 1000UL, 10000UL, 100000UL, 1000000UL, 10000000UL, 100000000UL,
-    1000000000UL, 10000000000UL, 100000000000UL, 1000000000000UL, 10000000000000UL,
-    100000000000000UL, 1000000000000000UL, 10000000000000000UL, 100000000000000000UL,
-    1000000000000000000UL, 10000000000000000000UL};
+namespace mold::eisel_lemire {
 
 // calculate the exponent, in scientific notation, of the number.
 // this algorithm is not even close to optimized, but it has no practical
 // effect on performance: in order to have a faster algorithm, we'd need
 // to slow down performance for faster algorithms, and this is still fast.
-template <typename UC>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-int32_t scientific_exponent(parsed_number_string_t<UC> & num) noexcept {
+FASTFLOAT_FORCEINLINE constexpr int32_t scientific_exponent(parsed_number_string& num) noexcept
+{
   uint64_t mantissa = num.mantissa;
   int32_t exponent = int32_t(num.exponent);
   while (mantissa >= 10000) {
@@ -51,8 +43,8 @@ int32_t scientific_exponent(parsed_number_string_t<UC> & num) noexcept {
 
 // this converts a native floating-point number to an extended-precision float.
 template <typename T>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-adjusted_mantissa to_extended(T value) noexcept {
+FASTFLOAT_FORCEINLINE constexpr adjusted_mantissa to_extended(T value) noexcept
+{
   using equiv_uint = typename binary_format<T>::equiv_uint;
   constexpr equiv_uint exponent_mask = binary_format<T>::exponent_mask();
   constexpr equiv_uint mantissa_mask = binary_format<T>::mantissa_mask();
@@ -60,12 +52,7 @@ adjusted_mantissa to_extended(T value) noexcept {
 
   adjusted_mantissa am;
   int32_t bias = binary_format<T>::mantissa_explicit_bits() - binary_format<T>::minimum_exponent();
-  equiv_uint bits;
-#if FASTFLOAT_HAS_BIT_CAST
-  bits = std::bit_cast<equiv_uint>(value);
-#else
-  ::memcpy(&bits, &value, sizeof(T));
-#endif
+  equiv_uint bits = std::bit_cast<equiv_uint>(value);
   if ((bits & exponent_mask) == 0) {
     // denormal
     am.power2 = 1 - bias;
@@ -84,8 +71,8 @@ adjusted_mantissa to_extended(T value) noexcept {
 // we are given a native float that represents b, so we need to adjust it
 // halfway between b and b+u.
 template <typename T>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-adjusted_mantissa to_extended_halfway(T value) noexcept {
+FASTFLOAT_FORCEINLINE constexpr adjusted_mantissa to_extended_halfway(T value) noexcept
+{
   adjusted_mantissa am = to_extended(value);
   am.mantissa <<= 1;
   am.mantissa += 1;
@@ -95,8 +82,8 @@ adjusted_mantissa to_extended_halfway(T value) noexcept {
 
 // round an extended-precision float to the nearest machine float.
 template <typename T, typename callback>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-void round(adjusted_mantissa& am, callback cb) noexcept {
+FASTFLOAT_FORCEINLINE constexpr void round(adjusted_mantissa& am, callback cb) noexcept
+{
   int32_t mantissa_shift = 64 - binary_format<T>::mantissa_explicit_bits() - 1;
   if (-am.power2 >= mantissa_shift) {
     // have a denormal float
@@ -125,8 +112,8 @@ void round(adjusted_mantissa& am, callback cb) noexcept {
 }
 
 template <typename callback>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-void round_nearest_tie_even(adjusted_mantissa& am, int32_t shift, callback cb) noexcept {
+FASTFLOAT_FORCEINLINE constexpr void round_nearest_tie_even(adjusted_mantissa& am, int32_t shift, callback cb) noexcept
+{
   const uint64_t mask
   = (shift == 64)
     ? UINT64_MAX
@@ -151,8 +138,8 @@ void round_nearest_tie_even(adjusted_mantissa& am, int32_t shift, callback cb) n
   am.mantissa += uint64_t(cb(is_odd, is_halfway, is_above));
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-void round_down(adjusted_mantissa& am, int32_t shift) noexcept {
+FASTFLOAT_FORCEINLINE constexpr void round_down(adjusted_mantissa& am, int32_t shift) noexcept
+{
   if (shift == 64) {
     am.mantissa = 0;
   } else {
@@ -160,19 +147,18 @@ void round_down(adjusted_mantissa& am, int32_t shift) noexcept {
   }
   am.power2 += shift;
 }
-template <typename UC>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-void skip_zeros(UC const * & first, UC const * last) noexcept {
+FASTFLOAT_FORCEINLINE constexpr void skip_zeros(const char*& first, const char* last) noexcept
+{
   uint64_t val;
-  while (!cpp20_and_in_constexpr() && std::distance(first, last) >= int_cmp_len<UC>()) {
+  while (!std::is_constant_evaluated() && std::distance(first, last) >= 8) {
     ::memcpy(&val, first, sizeof(uint64_t));
-    if (val != int_cmp_zeros<UC>()) {
+    if (val != broadcast_byte_u64('0')) {
       break;
     }
-    first += int_cmp_len<UC>();
+    first += 8;
   }
   while (first != last) {
-    if (*first != UC('0')) {
+    if (*first != '0') {
       break;
     }
     first++;
@@ -181,67 +167,54 @@ void skip_zeros(UC const * & first, UC const * last) noexcept {
 
 // determine if any non-zero digits were truncated.
 // all characters must be valid digits.
-template <typename UC>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-bool is_truncated(UC const * first, UC const * last) noexcept {
+FASTFLOAT_FORCEINLINE constexpr bool is_truncated(const char* first, const char* last) noexcept
+{
   // do 8-bit optimizations, can just compare to 8 literal 0s.
   uint64_t val;
-  while (!cpp20_and_in_constexpr() && std::distance(first, last) >= int_cmp_len<UC>()) {
+  while (!std::is_constant_evaluated() && std::distance(first, last) >= 8) {
     ::memcpy(&val, first, sizeof(uint64_t));
-    if (val != int_cmp_zeros<UC>()) {
+    if (val != broadcast_byte_u64('0')) {
       return true;
     }
-    first += int_cmp_len<UC>();
+    first += 8;
   }
   while (first != last) {
-    if (*first != UC('0')) {
+    if (*first != '0') {
       return true;
     }
     ++first;
   }
   return false;
 }
-template <typename UC>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-bool is_truncated(span<const UC> s) noexcept {
-  return is_truncated(s.ptr, s.ptr + s.len());
+FASTFLOAT_FORCEINLINE constexpr bool is_truncated(std::span<const char> s) noexcept
+{
+  return is_truncated(s.data(), s.data() + s.size());
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-void parse_eight_digits(const char16_t*& , limb& , size_t& , size_t& ) noexcept {
-  // currently unused
-}
-
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-void parse_eight_digits(const char32_t*& , limb& , size_t& , size_t& ) noexcept {
-  // currently unused
-}
-
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-void parse_eight_digits(const char*& p, limb& value, size_t& counter, size_t& count) noexcept {
+FASTFLOAT_FORCEINLINE constexpr void parse_eight_digits(const char*& p, limb& value, size_t& counter, size_t& count) noexcept
+{
   value = value * 100000000 + parse_eight_digits_unrolled(p);
   p += 8;
   counter += 8;
   count += 8;
 }
 
-template <typename UC>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-void parse_one_digit(UC const *& p, limb& value, size_t& counter, size_t& count) noexcept {
-  value = value * 10 + limb(*p - UC('0'));
+FASTFLOAT_FORCEINLINE constexpr void parse_one_digit(const char*& p, limb& value, size_t& counter, size_t& count) noexcept
+{
+  value = value * 10 + limb(*p - '0');
   p++;
   counter++;
   count++;
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-void add_native(bigint& big, limb power, limb value) noexcept {
+FASTFLOAT_FORCEINLINE constexpr void add_native(bigint& big, limb power, limb value) noexcept
+{
   big.mul(power);
   big.add(value);
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-void round_up_bigint(bigint& big, size_t& count) noexcept {
+FASTFLOAT_FORCEINLINE constexpr void round_up_bigint(bigint& big, size_t& count) noexcept
+{
   // need to round-up the digits, but need to avoid rounding
   // ....9999 to ...10000, which could cause a false halfway point.
   add_native(big, 10, 1);
@@ -249,9 +222,8 @@ void round_up_bigint(bigint& big, size_t& count) noexcept {
 }
 
 // parse the significant digits into a big integer
-template <typename UC>
-inline FASTFLOAT_CONSTEXPR20
-void parse_mantissa(bigint& result, parsed_number_string_t<UC>& num, size_t max_digits, size_t& digits) noexcept {
+inline constexpr void parse_mantissa(bigint& result, parsed_number_string& num, size_t max_digits, size_t& digits) noexcept
+{
   // try to minimize the number of big integer and scalar multiplication.
   // therefore, try to parse 8 digits at a time, and multiply by the largest
   // scalar value (9 or 19 digits) for each step.
@@ -265,24 +237,22 @@ void parse_mantissa(bigint& result, parsed_number_string_t<UC>& num, size_t max_
 #endif
 
   // process all integer digits.
-  UC const * p = num.integer.ptr;
-  UC const * pend = p + num.integer.len();
+  const char* p = num.integer.data();
+  const char* pend = p + num.integer.size();
   skip_zeros(p, pend);
   // process all digits, in increments of step per loop
   while (p != pend) {
-    if (std::is_same<UC,char>::value) {
-      while ((std::distance(p, pend) >= 8) && (step - counter >= 8) && (max_digits - digits >= 8)) {
-        parse_eight_digits(p, value, counter, digits);
-      }
+    while ((std::distance(p, pend) >= 8) && (step - counter >= 8) && (max_digits - digits >= 8)) {
+      parse_eight_digits(p, value, counter, digits);
     }
     while (counter < step && p != pend && digits < max_digits) {
       parse_one_digit(p, value, counter, digits);
     }
     if (digits == max_digits) {
       // add the temporary value, then check if we've truncated any digits
-      add_native(result, limb(powers_of_ten_uint64[counter]), value);
+      add_native(result, limb(pow10_table[counter]), value);
       bool truncated = is_truncated(p, pend);
-      if (num.fraction.ptr != nullptr) {
+      if (num.fraction.data() != nullptr) {
         truncated |= is_truncated(num.fraction);
       }
       if (truncated) {
@@ -290,39 +260,37 @@ void parse_mantissa(bigint& result, parsed_number_string_t<UC>& num, size_t max_
       }
       return;
     } else {
-      add_native(result, limb(powers_of_ten_uint64[counter]), value);
+      add_native(result, limb(pow10_table[counter]), value);
       counter = 0;
       value = 0;
     }
   }
 
   // add our fraction digits, if they're available.
-  if (num.fraction.ptr != nullptr) {
-    p = num.fraction.ptr;
-    pend = p + num.fraction.len();
+  if (num.fraction.data() != nullptr) {
+    p = num.fraction.data();
+    pend = p + num.fraction.size();
     if (digits == 0) {
       skip_zeros(p, pend);
     }
     // process all digits, in increments of step per loop
     while (p != pend) {
-      if (std::is_same<UC,char>::value) {
-        while ((std::distance(p, pend) >= 8) && (step - counter >= 8) && (max_digits - digits >= 8)) {
-          parse_eight_digits(p, value, counter, digits);
-        }
+      while ((std::distance(p, pend) >= 8) && (step - counter >= 8) && (max_digits - digits >= 8)) {
+        parse_eight_digits(p, value, counter, digits);
       }
       while (counter < step && p != pend && digits < max_digits) {
         parse_one_digit(p, value, counter, digits);
       }
       if (digits == max_digits) {
         // add the temporary value, then check if we've truncated any digits
-        add_native(result, limb(powers_of_ten_uint64[counter]), value);
+        add_native(result, limb(pow10_table[counter]), value);
         bool truncated = is_truncated(p, pend);
         if (truncated) {
           round_up_bigint(result, digits);
         }
         return;
       } else {
-        add_native(result, limb(powers_of_ten_uint64[counter]), value);
+        add_native(result, limb(pow10_table[counter]), value);
         counter = 0;
         value = 0;
       }
@@ -330,13 +298,13 @@ void parse_mantissa(bigint& result, parsed_number_string_t<UC>& num, size_t max_
   }
 
   if (counter != 0) {
-    add_native(result, limb(powers_of_ten_uint64[counter]), value);
+    add_native(result, limb(pow10_table[counter]), value);
   }
 }
 
 template <typename T>
-inline FASTFLOAT_CONSTEXPR20
-adjusted_mantissa positive_digit_comp(bigint& bigmant, int32_t exponent) noexcept {
+inline constexpr adjusted_mantissa positive_digit_comp(bigint& bigmant, int32_t exponent) noexcept
+{
   FASTFLOAT_ASSERT(bigmant.pow10(uint32_t(exponent)));
   adjusted_mantissa answer;
   bool truncated;
@@ -359,8 +327,8 @@ adjusted_mantissa positive_digit_comp(bigint& bigmant, int32_t exponent) noexcep
 // we then need to scale by `2^(f- e)`, and then the two significant digits
 // are of the same magnitude.
 template <typename T>
-inline FASTFLOAT_CONSTEXPR20
-adjusted_mantissa negative_digit_comp(bigint& bigmant, adjusted_mantissa am, int32_t exponent) noexcept {
+inline constexpr adjusted_mantissa negative_digit_comp(bigint& bigmant, adjusted_mantissa am, int32_t exponent) noexcept
+{
   bigint& real_digits = bigmant;
   int32_t real_exp = exponent;
 
@@ -417,9 +385,9 @@ adjusted_mantissa negative_digit_comp(bigint& bigmant, adjusted_mantissa am, int
 // `b` as a big-integer type, scaled to the same binary exponent as
 // the actual digits. we then compare the big integer representations
 // of both, and use that to direct rounding.
-template <typename T, typename UC>
-inline FASTFLOAT_CONSTEXPR20
-adjusted_mantissa digit_comp(parsed_number_string_t<UC>& num, adjusted_mantissa am) noexcept {
+template <typename T>
+inline constexpr adjusted_mantissa digit_comp(parsed_number_string& num, adjusted_mantissa am) noexcept
+{
   // remove the invalid exponent bias
   am.power2 -= invalid_am_bias;
 
@@ -437,6 +405,6 @@ adjusted_mantissa digit_comp(parsed_number_string_t<UC>& num, adjusted_mantissa 
   }
 }
 
-} // namespace fast_float
+} // namespace mold::eisel_lemire
 
 #endif

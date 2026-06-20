@@ -10,7 +10,7 @@
 
 #include "float_common.hpp"
 
-namespace fast_float {
+namespace mold::eisel_lemire {
 /**
  * This function parses the character sequence [first,last) for a number. It parses floating-point numbers expecting
  * a locale-independent format equivalent to what is used by std::strtod in the default ("C") locale.
@@ -24,25 +24,24 @@ namespace fast_float {
  *
  * The implementation does not throw and does not allocate memory (e.g., with `new` or `malloc`).
  *
- * Like the C++17 standard, the `fast_float::from_chars` functions take an optional last argument of
- * the type `fast_float::chars_format`. It is a bitset value: we check whether
- * `fmt & fast_float::chars_format::fixed` and `fmt & fast_float::chars_format::scientific` are set
+ * Like the C++17 standard, the `mold::eisel_lemire::from_chars` functions take an optional last argument of
+ * the type `mold::eisel_lemire::chars_format`. It is a bitset value: we check whether
+ * `fmt & mold::eisel_lemire::chars_format::fixed` and `fmt & mold::eisel_lemire::chars_format::scientific` are set
  * to determine whether we allow the fixed point and scientific notation respectively.
- * The default is  `fast_float::chars_format::general` which allows both `fixed` and `scientific`.
+ * The default is  `mold::eisel_lemire::chars_format::general` which allows both `fixed` and `scientific`.
  */
-template<typename T, typename UC = char>
-FASTFLOAT_CONSTEXPR20
-from_chars_result_t<UC> from_chars(UC const * first, UC const * last,
-                             T &value, chars_format fmt = chars_format::general)  noexcept;
+template<typename T>
+constexpr from_chars_result from_chars(const char* first, const char* last,
+    T &value, chars_format fmt = chars_format::general) noexcept;
 
 /**
  * Like from_chars, but accepts an `options` argument to govern number parsing.
  */
-template<typename T, typename UC = char>
-FASTFLOAT_CONSTEXPR20
-from_chars_result_t<UC> from_chars_advanced(UC const * first, UC const * last,
-                                      T &value, parse_options_t<UC> options)  noexcept;
+template<typename T>
+constexpr from_chars_result from_chars_advanced(const char* first, const char* last,
+    T &value, parse_options options) noexcept;
 
-} // namespace fast_float
+}
 #include "parse_number.hpp"
-#endif // FASTFLOAT_FAST_FLOAT_H
+
+#endif

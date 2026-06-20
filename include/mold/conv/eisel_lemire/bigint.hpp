@@ -14,7 +14,7 @@
 #include <climits>
 #include <cstring>
 
-namespace fast_float {
+namespace mold::eisel_lemire {
 
 // the limb width: we want efficient multiplication of double the bits in
 // limb, or for 64-bit limbs, at least 64-bit multiplication where we can
@@ -32,7 +32,7 @@ typedef uint32_t limb;
 constexpr size_t limb_bits = 32;
 #endif
 
-typedef span<limb> limb_span;
+using limb_span = std::span<const limb>;
 
 // number of bits in a bigint. this needs to be at least the number
 // of bits required to store the largest bigint, which is
@@ -56,27 +56,32 @@ struct stackvec {
   stackvec &operator=(stackvec &&other) = delete;
 
   // create stack vector from existing limb span.
-  FASTFLOAT_CONSTEXPR20 stackvec(limb_span s) {
+  constexpr stackvec(limb_span s)
+  {
     FASTFLOAT_ASSERT(try_extend(s));
   }
 
-  FASTFLOAT_CONSTEXPR14 limb& operator[](size_t index) noexcept {
+  constexpr limb& operator[](size_t index) noexcept
+  {
     FASTFLOAT_DEBUG_ASSERT(index < length);
     return data[index];
   }
-  FASTFLOAT_CONSTEXPR14 const limb& operator[](size_t index) const noexcept {
+  constexpr const limb& operator[](size_t index) const noexcept
+  {
     FASTFLOAT_DEBUG_ASSERT(index < length);
     return data[index];
   }
   // index from the end of the container
-  FASTFLOAT_CONSTEXPR14 const limb& rindex(size_t index) const noexcept {
+  constexpr const limb& rindex(size_t index) const noexcept
+  {
     FASTFLOAT_DEBUG_ASSERT(index < length);
     size_t rindex = length - index - 1;
     return data[rindex];
   }
 
   // set the length, without bounds checking.
-  FASTFLOAT_CONSTEXPR14 void set_len(size_t len) noexcept {
+  constexpr void set_len(size_t len) noexcept
+  {
     length = uint16_t(len);
   }
   constexpr size_t len() const noexcept {
@@ -89,12 +94,14 @@ struct stackvec {
     return size;
   }
   // append item to vector, without bounds checking
-  FASTFLOAT_CONSTEXPR14 void push_unchecked(limb value) noexcept {
+  constexpr void push_unchecked(limb value) noexcept
+  {
     data[length] = value;
     length++;
   }
   // append item to vector, returning if item was added
-  FASTFLOAT_CONSTEXPR14 bool try_push(limb value) noexcept {
+  constexpr bool try_push(limb value) noexcept
+  {
     if (len() < capacity()) {
       push_unchecked(value);
       return true;
@@ -103,14 +110,16 @@ struct stackvec {
     }
   }
   // add items to the vector, from a span, without bounds checking
-  FASTFLOAT_CONSTEXPR20 void extend_unchecked(limb_span s) noexcept {
+  constexpr void extend_unchecked(limb_span s) noexcept
+  {
     limb* ptr = data + length;
-    std::copy_n(s.ptr, s.len(), ptr);
-    set_len(len() + s.len());
+    std::copy_n(s.data(), s.size(), ptr);
+    set_len(len() + s.size());
   }
   // try to add items to the vector, returning if items were added
-  FASTFLOAT_CONSTEXPR20 bool try_extend(limb_span s) noexcept {
-    if (len() + s.len() <= capacity()) {
+  constexpr bool try_extend(limb_span s) noexcept
+  {
+    if (len() + s.size() <= capacity()) {
       extend_unchecked(s);
       return true;
     } else {
@@ -120,8 +129,9 @@ struct stackvec {
   // resize the vector, without bounds checking
   // if the new size is longer than the vector, assign value to each
   // appended item.
-  FASTFLOAT_CONSTEXPR20
-  void resize_unchecked(size_t new_len, limb value) noexcept {
+  constexpr
+  void resize_unchecked(size_t new_len, limb value) noexcept
+  {
     if (new_len > len()) {
       size_t count = new_len - len();
       limb* first = data + len();
@@ -133,7 +143,8 @@ struct stackvec {
     }
   }
   // try to resize the vector, returning if the vector was resized.
-  FASTFLOAT_CONSTEXPR20 bool try_resize(size_t new_len, limb value) noexcept {
+  constexpr bool try_resize(size_t new_len, limb value) noexcept
+  {
     if (new_len > capacity()) {
       return false;
     } else {
@@ -144,7 +155,8 @@ struct stackvec {
   // check if any limbs are non-zero after the given index.
   // this needs to be done in reverse order, since the index
   // is relative to the most significant limbs.
-  FASTFLOAT_CONSTEXPR14 bool nonzero(size_t index) const noexcept {
+  constexpr bool nonzero(size_t index) const noexcept
+  {
     while (index < len()) {
       if (rindex(index) != 0) {
         return true;
@@ -154,28 +166,29 @@ struct stackvec {
     return false;
   }
   // normalize the big integer, so most-significant zero limbs are removed.
-  FASTFLOAT_CONSTEXPR14 void normalize() noexcept {
+  constexpr void normalize() noexcept
+  {
     while (len() > 0 && rindex(0) == 0) {
       length--;
     }
   }
 };
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-uint64_t empty_hi64(bool& truncated) noexcept {
+FASTFLOAT_FORCEINLINE constexpr uint64_t empty_hi64(bool& truncated) noexcept 
+{
   truncated = false;
   return 0;
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-uint64_t uint64_hi64(uint64_t r0, bool& truncated) noexcept {
+FASTFLOAT_FORCEINLINE constexpr uint64_t uint64_hi64(uint64_t r0, bool& truncated) noexcept
+{
   truncated = false;
   int shl = u64_lz_bits(r0);
   return r0 << shl;
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-uint64_t uint64_hi64(uint64_t r0, uint64_t r1, bool& truncated) noexcept {
+FASTFLOAT_FORCEINLINE constexpr uint64_t uint64_hi64(uint64_t r0, uint64_t r1, bool& truncated) noexcept
+{
   int shl = u64_lz_bits(r0);
   if (shl == 0) {
     truncated = r1 != 0;
@@ -187,20 +200,20 @@ uint64_t uint64_hi64(uint64_t r0, uint64_t r1, bool& truncated) noexcept {
   }
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-uint64_t uint32_hi64(uint32_t r0, bool& truncated) noexcept {
+FASTFLOAT_FORCEINLINE constexpr uint64_t uint32_hi64(uint32_t r0, bool& truncated) noexcept 
+{
   return uint64_hi64(r0, truncated);
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-uint64_t uint32_hi64(uint32_t r0, uint32_t r1, bool& truncated) noexcept {
+FASTFLOAT_FORCEINLINE constexpr uint64_t uint32_hi64(uint32_t r0, uint32_t r1, bool& truncated) noexcept
+{
   uint64_t x0 = r0;
   uint64_t x1 = r1;
   return uint64_hi64((x0 << 32) | x1, truncated);
 }
 
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-uint64_t uint32_hi64(uint32_t r0, uint32_t r1, uint32_t r2, bool& truncated) noexcept {
+FASTFLOAT_FORCEINLINE constexpr uint64_t uint32_hi64(uint32_t r0, uint32_t r1, uint32_t r2, bool& truncated) noexcept
+{
   uint64_t x0 = r0;
   uint64_t x1 = r1;
   uint64_t x2 = r2;
@@ -211,13 +224,13 @@ uint64_t uint32_hi64(uint32_t r0, uint32_t r1, uint32_t r2, bool& truncated) noe
 // we want an efficient operation. for msvc, where
 // we don't have built-in intrinsics, this is still
 // pretty fast.
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-limb scalar_add(limb x, limb y, bool& overflow) noexcept {
+FASTFLOAT_FORCEINLINE constexpr limb scalar_add(limb x, limb y, bool& overflow) noexcept
+{
   limb z;
 // gcc and clang
 #if defined(__has_builtin)
   #if __has_builtin(__builtin_add_overflow)
-    if (!cpp20_and_in_constexpr()) {
+    if (!std::is_constant_evaluated()) {
       overflow = __builtin_add_overflow(x, y, &z);
       return z;
     }
@@ -231,24 +244,12 @@ limb scalar_add(limb x, limb y, bool& overflow) noexcept {
 }
 
 // multiply two small integers, getting both the high and low bits.
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-limb scalar_mul(limb x, limb y, limb& carry) noexcept {
+FASTFLOAT_FORCEINLINE constexpr limb scalar_mul(limb x, limb y, limb& carry) noexcept
+{
 #ifdef FASTFLOAT_64BIT_LIMB
-  #if defined(__SIZEOF_INT128__)
-  // GCC and clang both define it as an extension.
-  __uint128_t z = __uint128_t(x) * __uint128_t(y) + __uint128_t(carry);
-  carry = limb(z >> limb_bits);
-  return limb(z);
-  #else
-  // fallback, no native 128-bit integer multiplication with carry.
-  // on msvc, this optimizes identically, somehow.
-  uint128_t z = full_multiplication(x, y);
-  bool overflow;
-  z.low = scalar_add(z.low, carry, overflow);
-  z.high += uint64_t(overflow);  // cannot overflow
+  uint128_value_t z = math::mul_add_128(x, y, carry);
   carry = z.high;
-  return z.low;
-  #endif
+  return limb(z.low);
 #else
   uint64_t z = uint64_t(x) * uint64_t(y) + uint64_t(carry);
   carry = limb(z >> limb_bits);
@@ -259,8 +260,8 @@ limb scalar_mul(limb x, limb y, limb& carry) noexcept {
 // add scalar value to bigint starting from offset.
 // used in grade school multiplication
 template <uint16_t size>
-inline FASTFLOAT_CONSTEXPR20
-bool small_add_from(stackvec<size>& vec, limb y, size_t start) noexcept {
+inline constexpr bool small_add_from(stackvec<size>& vec, limb y, size_t start) noexcept 
+{
   size_t index = start;
   limb carry = y;
   bool overflow;
@@ -277,15 +278,15 @@ bool small_add_from(stackvec<size>& vec, limb y, size_t start) noexcept {
 
 // add scalar value to bigint.
 template <uint16_t size>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-bool small_add(stackvec<size>& vec, limb y) noexcept {
+FASTFLOAT_FORCEINLINE constexpr bool small_add(stackvec<size>& vec, limb y) noexcept
+{
   return small_add_from(vec, y, 0);
 }
 
 // multiply bigint by scalar value.
 template <uint16_t size>
-inline FASTFLOAT_CONSTEXPR20
-bool small_mul(stackvec<size>& vec, limb y) noexcept {
+inline constexpr bool small_mul(stackvec<size>& vec, limb y) noexcept
+{
   limb carry = 0;
   for (size_t index = 0; index < vec.len(); index++) {
     vec[index] = scalar_mul(vec[index], y, carry);
@@ -299,16 +300,16 @@ bool small_mul(stackvec<size>& vec, limb y) noexcept {
 // add bigint to bigint starting from index.
 // used in grade school multiplication
 template <uint16_t size>
-FASTFLOAT_CONSTEXPR20
-bool large_add_from(stackvec<size>& x, limb_span y, size_t start) noexcept {
+constexpr bool large_add_from(stackvec<size>& x, limb_span y, size_t start) noexcept
+{
   // the effective x buffer is from `xstart..x.len()`, so exit early
   // if we can't get that current range.
-  if (x.len() < start || y.len() > x.len() - start) {
-      FASTFLOAT_TRY(x.try_resize(y.len() + start, 0));
+  if (x.len() < start || y.size() > x.len() - start) {
+      FASTFLOAT_TRY(x.try_resize(y.size() + start, 0));
   }
 
   bool carry = false;
-  for (size_t index = 0; index < y.len(); index++) {
+  for (size_t index = 0; index < y.size(); index++) {
     limb xi = x[index + start];
     limb yi = y[index];
     bool c1 = false;
@@ -323,30 +324,30 @@ bool large_add_from(stackvec<size>& x, limb_span y, size_t start) noexcept {
 
   // handle overflow
   if (carry) {
-    FASTFLOAT_TRY(small_add_from(x, 1, y.len() + start));
+    FASTFLOAT_TRY(small_add_from(x, 1, y.size() + start));
   }
   return true;
 }
 
 // add bigint to bigint.
 template <uint16_t size>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-bool large_add_from(stackvec<size>& x, limb_span y) noexcept {
+FASTFLOAT_FORCEINLINE constexpr bool large_add_from(stackvec<size>& x, limb_span y) noexcept
+{
   return large_add_from(x, y, 0);
 }
 
 // grade-school multiplication algorithm
 template <uint16_t size>
-FASTFLOAT_CONSTEXPR20
-bool long_mul(stackvec<size>& x, limb_span y) noexcept {
+constexpr bool long_mul(stackvec<size>& x, limb_span y) noexcept
+{
   limb_span xs = limb_span(x.data, x.len());
   stackvec<size> z(xs);
   limb_span zs = limb_span(z.data, z.len());
 
-  if (y.len() != 0) {
+  if (y.size() != 0) {
     limb y0 = y[0];
     FASTFLOAT_TRY(small_mul(x, y0));
-    for (size_t index = 1; index < y.len(); index++) {
+    for (size_t index = 1; index < y.size(); index++) {
       limb yi = y[index];
       stackvec<size> zi;
       if (yi != 0) {
@@ -366,9 +367,9 @@ bool long_mul(stackvec<size>& x, limb_span y) noexcept {
 
 // grade-school multiplication algorithm
 template <uint16_t size>
-FASTFLOAT_CONSTEXPR20
-bool large_mul(stackvec<size>& x, limb_span y) noexcept {
-  if (y.len() == 1) {
+constexpr bool large_mul(stackvec<size>& x, limb_span y) noexcept
+{
+  if (y.size() == 1) {
     FASTFLOAT_TRY(small_mul(x, y[0]));
   } else {
     FASTFLOAT_TRY(long_mul(x, y));
@@ -415,13 +416,14 @@ struct bigint : pow5_tables<> {
   // storage of the limbs, in little-endian order.
   stackvec<bigint_limbs> vec;
 
-  FASTFLOAT_CONSTEXPR20 bigint(): vec() {}
+  constexpr bigint(): vec() {}
   bigint(const bigint &) = delete;
   bigint &operator=(const bigint &) = delete;
   bigint(bigint &&) = delete;
   bigint &operator=(bigint &&other) = delete;
 
-  FASTFLOAT_CONSTEXPR20 bigint(uint64_t value): vec() {
+  constexpr bigint(uint64_t value): vec() 
+  {
 #ifdef FASTFLOAT_64BIT_LIMB
     vec.push_unchecked(value);
 #else
@@ -433,7 +435,8 @@ struct bigint : pow5_tables<> {
 
   // get the high 64 bits from the vector, and if bits were truncated.
   // this is to get the significant digits for the float.
-  FASTFLOAT_CONSTEXPR20 uint64_t hi64(bool& truncated) const noexcept {
+  constexpr uint64_t hi64(bool& truncated) const noexcept
+  {
 #ifdef FASTFLOAT_64BIT_LIMB
     if (vec.len() == 0) {
       return empty_hi64(truncated);
@@ -465,7 +468,8 @@ struct bigint : pow5_tables<> {
   // positive, this is larger, otherwise they are equal.
   // the limbs are stored in little-endian order, so we
   // must compare the limbs in ever order.
-  FASTFLOAT_CONSTEXPR20 int compare(const bigint& other) const noexcept {
+  constexpr int compare(const bigint& other) const noexcept
+  {
     if (vec.len() > other.vec.len()) {
       return 1;
     } else if (vec.len() < other.vec.len()) {
@@ -486,7 +490,8 @@ struct bigint : pow5_tables<> {
 
   // shift left each limb n bits, carrying over to the new limb
   // returns true if we were able to shift all the digits.
-  FASTFLOAT_CONSTEXPR20 bool shl_bits(size_t n) noexcept {
+  constexpr bool shl_bits(size_t n) noexcept
+  {
     // Internally, for each item, we shift left by n, and add the previous
     // right shifted limb-bits.
     // For example, we transform (for u8) shifted left 2, to:
@@ -512,7 +517,8 @@ struct bigint : pow5_tables<> {
   }
 
   // move the limbs left by `n` limbs.
-  FASTFLOAT_CONSTEXPR20 bool shl_limbs(size_t n) noexcept {
+  constexpr bool shl_limbs(size_t n) noexcept
+  {
     FASTFLOAT_DEBUG_ASSERT(n != 0);
     if (n + vec.len() > vec.capacity()) {
       return false;
@@ -533,7 +539,8 @@ struct bigint : pow5_tables<> {
   }
 
   // move the limbs left by `n` bits.
-  FASTFLOAT_CONSTEXPR20 bool shl(size_t n) noexcept {
+  constexpr bool shl(size_t n) noexcept
+  {
     size_t rem = n % limb_bits;
     size_t div = n / limb_bits;
     if (rem != 0) {
@@ -546,7 +553,8 @@ struct bigint : pow5_tables<> {
   }
 
   // get the number of leading zeros in the bigint.
-  FASTFLOAT_CONSTEXPR20 int ctlz() const noexcept {
+  constexpr int ctlz() const noexcept
+  {
     if (vec.is_empty()) {
       return 0;
     } else {
@@ -561,26 +569,31 @@ struct bigint : pow5_tables<> {
   }
 
   // get the number of bits in the bigint.
-  FASTFLOAT_CONSTEXPR20 int bit_length() const noexcept {
+  constexpr int bit_length() const noexcept
+  {
     int lz = ctlz();
     return int(limb_bits * vec.len()) - lz;
   }
 
-  FASTFLOAT_CONSTEXPR20 bool mul(limb y) noexcept {
+  constexpr bool mul(limb y) noexcept
+  {
     return small_mul(vec, y);
   }
 
-  FASTFLOAT_CONSTEXPR20 bool add(limb y) noexcept {
+  constexpr bool add(limb y) noexcept
+  {
     return small_add(vec, y);
   }
 
   // multiply as if by 2 raised to a power.
-  FASTFLOAT_CONSTEXPR20 bool pow2(uint32_t exp) noexcept {
+  constexpr bool pow2(uint32_t exp) noexcept
+  {
     return shl(exp);
   }
 
   // multiply as if by 5 raised to a power.
-  FASTFLOAT_CONSTEXPR20 bool pow5(uint32_t exp) noexcept {
+  constexpr bool pow5(uint32_t exp) noexcept
+  {
     // multiply by a power of 5
     constexpr size_t large_length = sizeof(large_power_of_5) / sizeof(limb);
     limb_span large = limb_span(large_power_of_5, large_length);
@@ -612,12 +625,13 @@ struct bigint : pow5_tables<> {
   }
 
   // multiply as if by 10 raised to a power.
-  FASTFLOAT_CONSTEXPR20 bool pow10(uint32_t exp) noexcept {
+  constexpr bool pow10(uint32_t exp) noexcept
+  {
     FASTFLOAT_TRY(pow5(exp));
     return pow2(exp);
   }
 };
 
-} // namespace fast_float
+}
 
 #endif

@@ -18,7 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace fast_float {
+namespace mold::eisel_lemire {
 
 // This will compute or rather approximate w * 5**q and return a pair of 64-bit words approximating
 // the result, with the "high" part corresponding to the most significant bits and the
@@ -32,17 +32,17 @@ namespace fast_float {
 #endif
 
 template <int bit_precision>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-uint128_t compute_product_approximation(int64_t q, uint64_t w) {
+FASTFLOAT_FORCEINLINE constexpr uint128_value_t compute_product_approximation(int64_t q, uint64_t w)
+{
 #if FASTFLOAT_USE_COMPACT_TABLE
   auto p = compact::get_pow5_128(int(q));
-  uint128_t firstproduct = full_multiplication(w, p.high);
+  uint128_value_t firstproduct = full_multiplication(w, p.high);
   static_assert((bit_precision >= 0) && (bit_precision <= 64), " precision should be in (0,64]");
   constexpr uint64_t precision_mask = (bit_precision < 64) ?
                (uint64_t(0xFFFFFFFFFFFFFFFF) >> bit_precision)
                : uint64_t(0xFFFFFFFFFFFFFFFF);
   if((firstproduct.high & precision_mask) == precision_mask) {
-    uint128_t secondproduct = full_multiplication(w, p.low);
+    uint128_value_t secondproduct = full_multiplication(w, p.low);
     firstproduct.low += secondproduct.high;
     if(secondproduct.high > firstproduct.low) {
       firstproduct.high++;
@@ -51,13 +51,13 @@ uint128_t compute_product_approximation(int64_t q, uint64_t w) {
   return firstproduct;
 #else
   const int index = 2 * int(q - powers::smallest_power_of_five);
-  uint128_t firstproduct = full_multiplication(w, powers::power_of_five_128[index]);
+  uint128_value_t firstproduct = full_multiplication(w, powers::power_of_five_128[index]);
   static_assert((bit_precision >= 0) && (bit_precision <= 64), " precision should  be in (0,64]");
   constexpr uint64_t precision_mask = (bit_precision < 64) ?
                (uint64_t(0xFFFFFFFFFFFFFFFF) >> bit_precision)
                : uint64_t(0xFFFFFFFFFFFFFFFF);
   if((firstproduct.high & precision_mask) == precision_mask) {
-    uint128_t secondproduct = full_multiplication(w, powers::power_of_five_128[index + 1]);
+    uint128_value_t secondproduct = full_multiplication(w, powers::power_of_five_128[index + 1]);
     firstproduct.low += secondproduct.high;
     if(secondproduct.high > firstproduct.low) {
       firstproduct.high++;
@@ -91,8 +91,8 @@ namespace detail {
 // create an adjusted mantissa, biased by the invalid power2
 // for significant digits already multiplied by 10 ** q.
 template <typename binary>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR14
-adjusted_mantissa compute_error_scaled(int64_t q, uint64_t w, int lz) noexcept  {
+FASTFLOAT_FORCEINLINE constexpr adjusted_mantissa compute_error_scaled(int64_t q, uint64_t w, int lz) noexcept
+{
   int hilz = int(w >> 63) ^ 1;
   adjusted_mantissa answer;
   answer.mantissa = w << hilz;
@@ -104,11 +104,12 @@ adjusted_mantissa compute_error_scaled(int64_t q, uint64_t w, int lz) noexcept  
 // w * 10 ** q, without rounding the representation up.
 // the power2 in the exponent will be adjusted by invalid_am_bias.
 template <typename binary>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-adjusted_mantissa compute_error(int64_t q, uint64_t w)  noexcept  {
+FASTFLOAT_FORCEINLINE constexpr
+adjusted_mantissa compute_error(int64_t q, uint64_t w) noexcept
+{
   int lz = u64_lz_bits(w);
   w <<= lz;
-  uint128_t product = compute_product_approximation<binary::mantissa_explicit_bits() + 3>(q, w);
+  uint128_value_t product = compute_product_approximation<binary::mantissa_explicit_bits() + 3>(q, w);
   return compute_error_scaled<binary>(q, product.high, lz);
 }
 
@@ -118,8 +119,8 @@ adjusted_mantissa compute_error(int64_t q, uint64_t w)  noexcept  {
 // return an adjusted_mantissa with a negative power of 2: the caller should recompute
 // in such cases.
 template <typename binary>
-FASTFLOAT_FORCEINLINE FASTFLOAT_CONSTEXPR20
-adjusted_mantissa compute_float(int64_t q, uint64_t w)  noexcept  {
+FASTFLOAT_FORCEINLINE constexpr adjusted_mantissa compute_float(int64_t q, uint64_t w) noexcept
+{
   adjusted_mantissa answer;
   if ((w == 0) || (q < binary::smallest_power_of_ten())) {
     answer.power2 = 0;
@@ -144,14 +145,14 @@ adjusted_mantissa compute_float(int64_t q, uint64_t w)  noexcept  {
   // 2. We need an extra bit for rounding purposes
   // 3. We might lose a bit due to the "upperbit" routine (result too small, requiring a shift)
 
-  uint128_t product = compute_product_approximation<binary::mantissa_explicit_bits() + 3>(q, w);
+  uint128_value_t product = compute_product_approximation<binary::mantissa_explicit_bits() + 3>(q, w);
   // The computed 'product' is always sufficient.
   // Mathematical proof:
   // Noble Mushtak and Daniel Lemire, Fast Number Parsing Without Fallback (to appear)
   // See script/mushtak_lemire.py
 
   // The "compute_product_approximation" function can be slightly slower than a branchless approach:
-  // uint128_t product = compute_product(q, w);
+  // uint128_value_t product = compute_product(q, w);
   // but in practice, we can win big with the compute_product_approximation if its additional branch
   // is easily predicted. Which is best is data specific.
   int upperbit = int(product.high >> 63);
@@ -212,6 +213,6 @@ adjusted_mantissa compute_float(int64_t q, uint64_t w)  noexcept  {
   return answer;
 }
 
-} // namespace fast_float
+}
 
 #endif

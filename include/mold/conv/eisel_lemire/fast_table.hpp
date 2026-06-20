@@ -11,7 +11,7 @@
 #include "float_common.hpp"
 #include <cstdint>
 
-namespace fast_float {
+namespace mold::eisel_lemire {
 
 /**
  * When mapping numbers from decimal to binary,
@@ -703,6 +703,6 @@ constexpr uint64_t powers_template<unused>::power_of_five_128[number_of_entries]
 
 using powers = powers_template<>;
 
-} // namespace fast_float
+} // namespace mold::eisel_lemire
 
 #endif

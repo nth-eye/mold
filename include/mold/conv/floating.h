@@ -20,7 +20,7 @@
 #include <string_view>
 #include <system_error>
 #include "mold/util/error.h"
-#include "mold/conv/xjb64/impl.h"
+#include "mold/conv/xjb/impl.h"
 #include "mold/conv/eisel_lemire/fast_float.hpp"
 
 namespace mold {
@@ -65,9 +65,9 @@ constexpr auto to_chars_unsafe(char* dst, T value)
 {
     static_assert(sizeof(T) == 4 || sizeof(T) == 8, "Only float and double are supported");
     if constexpr (sizeof(T) == 8) {
-        return xjb_cx::xjb64_comp(value, dst);
+        return mold::xjb::xjb64_comp(value, dst);
     } else {
-        return xjb_cx::xjb32_comp(value, dst);
+        return mold::xjb::xjb32_comp(value, dst);
     }
 }
 
@@ -112,7 +112,7 @@ error_t to_floating(T& out, std::string_view& src)
     if (src.empty()) {
         return error_t::invalid_argument;
     }
-    auto r = fast_float::from_chars(src.data(), src.data() + src.size(), out);
+    auto r = mold::eisel_lemire::from_chars(src.data(), src.data() + src.size(), out);
     if (r.ec == std::errc::invalid_argument) {
         return error_t::invalid_argument;
     }
