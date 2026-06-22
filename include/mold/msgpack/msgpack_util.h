@@ -337,11 +337,10 @@ constexpr error_t msgpack_skip_value(msgpack_ptr_t& ptr, msgpack_ptr_t end)
         return error_t::unexpected_eof;
     }
 
-    for (;;) {
+    while (true) {
         if (ptr >= end) {
             return error_t::unexpected_eof;
         }
-
         uint8_t b = *ptr++;
 
         if (b <= 0x7f || b >= 0xe0) {

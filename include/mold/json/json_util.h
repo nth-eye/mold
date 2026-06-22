@@ -424,7 +424,7 @@ constexpr error_t json_skip_value(json_ptr_t& ptr, json_ptr_t end)
         return error_t::unexpected_eof; // EOF before value
     }
 
-    for (;;) {
+    while (true) {
         ptr = json_parse_space(ptr, end);
         if (ptr >= end) {
             return error_t::unexpected_eof;

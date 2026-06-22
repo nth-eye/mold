@@ -320,7 +320,7 @@ constexpr error_t cbor_skip_value(cbor_ptr_t& ptr, cbor_ptr_t end)
     };
 
     auto complete_item = [&]() -> error_t {
-        for (;;) {
+        while (true) {
             if (top == 0) {
                 return error_t::ok;
             }
@@ -346,11 +346,10 @@ constexpr error_t cbor_skip_value(cbor_ptr_t& ptr, cbor_ptr_t end)
         return error_t::unexpected_eof;
     }
 
-    for (;;) {
+    while (true) {
         if (ptr >= end) {
             return error_t::unexpected_eof;
         }
-
         if (top > 0 && stack[top - 1].indefinite && *ptr == 0xff) {
             auto done = stack[top - 1];
             if (done.mt == cbor_mt_t::map && (done.remaining & 1u)) {
