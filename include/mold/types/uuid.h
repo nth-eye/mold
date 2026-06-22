@@ -118,6 +118,25 @@ struct spec_t<uuid_t> {
     }
 
 #endif
+
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+
+    static error_t postcard_read(uuid_t& out, io_cursor_t& cur)
+    {
+        std::span<const uint8_t> bytes;
+        if (!postcard_read_raw(cur, 16, bytes)) {
+            return cur.err;
+        }
+        std::copy(bytes.begin(), bytes.end(), out.bytes.begin());
+        return error_t::ok;
+    }
+
+    static error_t postcard_emit(const uuid_t& in, const postcard_sink_t& sink)
+    {
+        return sink.write_raw_bytes({in.bytes.data(), 16});
+    }
+
+#endif
 };
 
 }

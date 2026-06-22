@@ -126,6 +126,29 @@ struct spec_t<bytes_view_t> {
     }
 
 #endif
+
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+
+    static error_t postcard_read(bytes_view_t& out, io_cursor_t& cur)
+    {
+        uint64_t n = 0;
+        if (!postcard_read_varint(cur, n, 64)) {
+            return cur.err;
+        }
+        std::span<const uint8_t> bytes;
+        if (!postcard_read_raw(cur, size_t(n), bytes)) {
+            return cur.err;
+        }
+        out = bytes;
+        return error_t::ok;
+    }
+
+    static error_t postcard_emit(const bytes_view_t& in, const postcard_sink_t& sink)
+    {
+        return sink.write_bytes_prefixed(in);
+    }
+
+#endif
 };
 
 /**
@@ -210,6 +233,33 @@ struct spec_t<bytes_buffer_t> {
     static error_t msgpack_emit(const bytes_buffer_t& in, const msgpack_sink_t& sink)
     {
         return sink.write_data(in.span());
+    }
+
+#endif
+
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+
+    static error_t postcard_read(bytes_buffer_t& out, io_cursor_t& cur)
+    {
+        uint64_t n = 0;
+        if (!postcard_read_varint(cur, n, 64)) {
+            return cur.err;
+        }
+        std::span<const uint8_t> bytes;
+        if (!postcard_read_raw(cur, size_t(n), bytes)) {
+            return cur.err;
+        }
+        if (bytes.size() > out.cap) {
+            return error_t::handler_failure;
+        }
+        std::copy_n(bytes.data(), bytes.size(), out.ptr);
+        out.len = bytes.size();
+        return error_t::ok;
+    }
+
+    static error_t postcard_emit(const bytes_buffer_t& in, const postcard_sink_t& sink)
+    {
+        return sink.write_bytes_prefixed(in.span());
     }
 
 #endif
@@ -336,6 +386,33 @@ struct spec_t<bytes_t<N>> {
     static error_t msgpack_emit(const bytes_t<N>& in, const msgpack_sink_t& sink)
     {
         return sink.write_data({in.data, in.len});
+    }
+
+#endif
+
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+
+    static error_t postcard_read(bytes_t<N>& out, io_cursor_t& cur)
+    {
+        uint64_t n = 0;
+        if (!postcard_read_varint(cur, n, 64)) {
+            return cur.err;
+        }
+        std::span<const uint8_t> bytes;
+        if (!postcard_read_raw(cur, size_t(n), bytes)) {
+            return cur.err;
+        }
+        if (bytes.size() > N) {
+            return error_t::handler_failure;
+        }
+        out.len = uint32_t(bytes.size());
+        std::copy_n(bytes.data(), bytes.size(), out.data);
+        return error_t::ok;
+    }
+
+    static error_t postcard_emit(const bytes_t<N>& in, const postcard_sink_t& sink)
+    {
+        return sink.write_bytes_prefixed({in.data, in.len});
     }
 
 #endif

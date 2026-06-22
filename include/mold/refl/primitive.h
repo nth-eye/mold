@@ -28,6 +28,7 @@ enum class format_t : uint8_t {
     json,
     cbor,
     msgpack,
+    postcard,
 };
 
 /**

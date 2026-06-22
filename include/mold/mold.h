@@ -20,6 +20,9 @@
 #include "mold/msgpack/msgpack_write.h"
 #include "mold/msgpack/msgpack_debug.h"
 
+#include "mold/postcard/postcard_parse.h"
+#include "mold/postcard/postcard_write.h"
+
 #include "mold/util/debug.h"
 
 #include "mold/types/std.h"

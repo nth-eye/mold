@@ -21,6 +21,9 @@
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
 #include "mold/msgpack/msgpack_spec.h"
 #endif
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+#include "mold/postcard/postcard_spec.h"
+#endif
 #include "mold/types/field.h"
 
 namespace mold {
@@ -275,6 +278,9 @@ struct type_descriptor_t {
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
     io_handler_t msgpack_handler;       ///< MessagePack unified callback handler.
 #endif
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+    io_handler_t postcard_handler;      ///< Postcard unified callback handler.
+#endif
 #if (MOLD_REFLECTION_JSON_ENABLED)
     json_type_t json_type;              ///< Bitmask of allowed JSON types.
 #endif
@@ -283,6 +289,9 @@ struct type_descriptor_t {
 #endif
 #if (MOLD_REFLECTION_MSGPACK_ENABLED)
     msgpack_type_t msgpack_type;        ///< Bitmask of allowed MessagePack types.
+#endif
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+    postcard_type_t postcard_type;      ///< Bitmask of allowed postcard types.
 #endif
     bool skip_null = false;             ///< True = skip field when absent (std::optional); false = write null.
 };
@@ -408,6 +417,10 @@ inline constexpr type_descriptor_t type_descriptor_v = [] {
     d.msgpack_handler = msgpack_spec_t<Field>::handler;
     d.msgpack_type = msgpack_spec_t<Field>::expected;
 #endif
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+    d.postcard_handler = postcard_spec_t<Field>::handler;
+    d.postcard_type = postcard_spec_t<Field>::expected;
+#endif
     return d;
 }();
 
@@ -489,6 +502,15 @@ constexpr reflection_t make_reflection(reflection_span_t members, [[maybe_unused
     if constexpr (msgpack_type_has(msgpack_spec_t<Field>::expected, msgpack_type_t::primitive)) {
         static_assert(requires { io_handler_t{ msgpack_spec_t<Field>::handler }; },
             "Primitive type requires a MessagePack IO handler.");
+    }
+#endif
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+    if constexpr (is_homogenous_container<Field>) {
+        static_assert(
+            postcard_spec_t<Field>::expected == postcard_type_t::array ||
+            postcard_spec_t<Field>::expected == postcard_type_t::string ||
+            postcard_spec_t<Field>::expected == postcard_type_t::bytes,
+            "Homogeneous container must report postcard_type_t::array (or string/bytes).");
     }
 #endif
     return info;

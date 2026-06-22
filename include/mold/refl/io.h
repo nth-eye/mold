@@ -64,6 +64,23 @@ enum class io_type_t : uint8_t {
     prepare_value,
     emit_or_next,
     visit_nullable,
+    decode_value,   ///< Postcard only: type-driven decode of a leaf from a byte cursor.
+};
+
+/**
+ * @brief Mutable byte cursor for non-self-describing (schema-driven) decoding.
+ *
+ * Postcard has no wire type tags - the number of bytes to read for a leaf is
+ * fixed by the static C++ type, so the type-instantiated handler must do the
+ * decoding itself. The cursor is passed to handlers via `io_data_t`'s
+ * `previous_element` arm under the `decode_value` event; the handler advances
+ * `ptr` and sets `err` on failure. Other formats never emit `decode_value`,
+ * so this type is inert to them.
+ */
+struct io_cursor_t {
+    const uint8_t* ptr = nullptr;   ///< Current read position (advanced by handlers).
+    const uint8_t* end = nullptr;   ///< One past the last readable byte.
+    error_t err = error_t::ok;      ///< Sticky decode error.
 };
 
 /**

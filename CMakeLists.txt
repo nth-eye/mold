@@ -29,6 +29,7 @@ if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
         test/test_json.cpp
         test/test_cbor.cpp
         test/test_msgpack.cpp
+        test/test_postcard.cpp
         test/test_types.cpp
         test/test_util.cpp
         test/test_vector.cpp
