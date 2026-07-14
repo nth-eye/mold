@@ -62,13 +62,13 @@ constexpr scaler_t prescale(int e, int p, int lp)
         __uint128_t top = ph + (pl >> 64);          // < 2^128, no overflow
         uint64_t low = (uint64_t)pl;
 
-        __uint128_t R;
-        if ((uint64_t)(top >> 127) & 1) {
-            R = top + (low != 0);                   // t = 64
-        } else {
-            R = (top << 1) | (low >> 63);           // t = 63
-            R += (uint64_t)(low << 1) != 0;
-        }
+        // Branchless normalize: the shift t in {63,64} depends on top's high
+        // bit, which is ~50/50 across entries -> unpredictable branch. Fold
+        // it into arithmetic (sh = 0 or 1). Bit-identical to the branchy form
+        // (verified against the exact reference over all 630 reconstructed p).
+        uint32_t sh = 1u - uint32_t(top >> 127);
+        __uint128_t R = (top << sh) | (__uint128_t(low >> 63) & sh);
+        R += ((uint64_t)(low << sh) != 0);          // one-sided ceiling
         // Verified offline: R in [2^127, 2^128 - 2^64) for every reachable p,
         // so the ceiling increments above cannot overflow.
         hi = (uint64_t)(R >> 64) + ((uint64_t)R != 0);

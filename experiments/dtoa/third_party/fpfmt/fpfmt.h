@@ -261,54 +261,37 @@ constexpr int Digits(uint64_t d)
     return nd + (d >= kPow10U64[nd]);
 }
 
-// formatBase10 writes exactly n digits of u into a[0..n).
-constexpr void formatBase10(char* a, int n, uint64_t u)
+// write8 emits exactly 8 decimal digits of x (x < 10^8) into a[0..8),
+// branch-free, MSB-first, via the 2-digit pair table.
+constexpr void write8(char* a, uint32_t x)
 {
-    int nd = n;
-    while (nd >= 8) {
-        uint32_t x3210 = uint32_t(u % 100000000);
-        u /= 100000000;
-        uint32_t x32 = x3210 / 10000, x10 = x3210 % 10000;
-        uint32_t x1 = (x10 / 100) * 2, x0 = (x10 % 100) * 2;
-        uint32_t x3 = (x32 / 100) * 2, x2 = (x32 % 100) * 2;
-        a[nd - 1] = kI2a[x0 + 1];
-        a[nd - 2] = kI2a[x0];
-        a[nd - 3] = kI2a[x1 + 1];
-        a[nd - 4] = kI2a[x1];
-        a[nd - 5] = kI2a[x2 + 1];
-        a[nd - 6] = kI2a[x2];
-        a[nd - 7] = kI2a[x3 + 1];
-        a[nd - 8] = kI2a[x3];
-        nd -= 8;
-    }
-    uint32_t x = uint32_t(u);
-    if (nd >= 4) {
-        uint32_t x10 = x % 10000;
-        x /= 10000;
-        uint32_t x1 = (x10 / 100) * 2, x0 = (x10 % 100) * 2;
-        a[nd - 1] = kI2a[x0 + 1];
-        a[nd - 2] = kI2a[x0];
-        a[nd - 3] = kI2a[x1 + 1];
-        a[nd - 4] = kI2a[x1];
-        nd -= 4;
-    }
-    if (nd >= 2) {
-        uint32_t x0 = (x % 100) * 2;
-        x /= 100;
-        a[nd - 1] = kI2a[x0 + 1];
-        a[nd - 2] = kI2a[x0];
-        nd -= 2;
-    }
-    if (nd > 0) {
-        a[0] = char('0' + x);
-    }
+    uint32_t hi = x / 10000, lo = x % 10000;
+    uint32_t h1 = (hi / 100) * 2, h0 = (hi % 100) * 2;
+    uint32_t l1 = (lo / 100) * 2, l0 = (lo % 100) * 2;
+    a[0] = kI2a[h1];     a[1] = kI2a[h1 + 1];
+    a[2] = kI2a[h0];     a[3] = kI2a[h0 + 1];
+    a[4] = kI2a[l1];     a[5] = kI2a[l1 + 1];
+    a[6] = kI2a[l0];     a[7] = kI2a[l0 + 1];
+}
+
+// formatBase10_17 writes exactly 17 digits of u (u < 10^17) into a[0..17),
+// constant work, zero data-dependent branches. Callers needing fewer
+// significant digits left-justify u = d * 10^(17-nd); the trailing
+// positions hold zeros and are overwritten by the exponent field.
+constexpr void formatBase10_17(char* a, uint64_t u)
+{
+    uint64_t hi9 = u / 100000000;                  // top 9 digits (< 10^9)
+    uint32_t lo8 = uint32_t(u % 100000000);        // low 8 digits
+    a[0] = char('0' + uint32_t(hi9 / 100000000));  // leading digit
+    write8(a + 1, uint32_t(hi9 % 100000000));      // digits 2..9
+    write8(a + 9, lo8);                            // digits 10..17
 }
 
 // Fmt formats d * 10^p (nd = Digits(d)) into s in exponential notation
 // ("3.14159e+00"). Returns bytes written.
 constexpr int Fmt(char* s, uint64_t d, int p, int nd)
 {
-    formatBase10(s + 1, nd, d);
+    formatBase10_17(s + 1, d * kPow10U64[17 - nd]);
     p += nd - 1;
 
     s[0] = s[1];
@@ -319,12 +302,12 @@ constexpr int Fmt(char* s, uint64_t d, int p, int nd)
     }
 
     s[n] = 'e';
-    if (p < 0) {
-        s[n + 1] = '-';
-        p = -p;
-    } else {
-        s[n + 1] = '+';
-    }
+    // Branchless sign: '+'=0x2B, '-'=0x2D differ by 2; the p<0 test was a
+    // coin flip on mixed-magnitude data. Sign char and |p| both via the
+    // sign bit, no branch.
+    int m = p >> (sizeof(int) * 8 - 1);   // 0 if p>=0, -1 if p<0
+    s[n + 1] = char('+' - 2 * m);         // '+' or '-'
+    p = (p ^ m) - m;                      // |p|
     if (p < 100) {
         s[n + 2] = kI2a[p * 2];
         s[n + 3] = kI2a[p * 2 + 1];

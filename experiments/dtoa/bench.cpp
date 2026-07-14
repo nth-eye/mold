@@ -147,9 +147,37 @@ size_t write_fpfmt_fused(double v, char* buf)
     return size_t(fpfmt_compact::to_chars_fulltab_fused(v, buf));
 }
 
+// Core-only ablations: conversion without digit formatting. Not
+// round-trip-verifiable (raw integers in the buffer), flagged no_verify.
+size_t core_fpfmt(double v, char* buf)
+{
+    auto [d, p] = fpfmt::Short(v);
+    std::memcpy(buf, &d, 8);
+    std::memcpy(buf + 8, &p, 4);
+    return 12;
+}
+
+size_t core_fpfmt_compact(double v, char* buf)
+{
+    auto [d, p] = fpfmt_compact::Short(v);
+    std::memcpy(buf, &d, 8);
+    std::memcpy(buf + 8, &p, 4);
+    return 12;
+}
+
+size_t core_dragonbox(double v, char* buf)
+{
+    if (v == 0.0 || !std::isfinite(v)) { buf[0] = '0'; return 1; }
+    auto dec = jkj::dragonbox::to_decimal(v, jkj::dragonbox::policy::cache::full);
+    std::memcpy(buf, &dec.significand, 8);
+    std::memcpy(buf + 8, &dec.exponent, 4);
+    return 12;
+}
+
 struct impl_t {
     const char* name;
     write_fn fn;
+    bool no_verify = false;
 };
 
 const impl_t kImpls[] = {
@@ -162,6 +190,9 @@ const impl_t kImpls[] = {
     {"fpfmt",             write_fpfmt},
     {"fpfmt-compact",     write_fpfmt_compact},
     {"fpfmt-fused",       write_fpfmt_fused},
+    {"core-fpfmt",        core_fpfmt, true},
+    {"core-fpfmt-compact", core_fpfmt_compact, true},
+    {"core-dragonbox",    core_dragonbox, true},
 };
 
 // ---------------------------------------------------------------------------
@@ -284,6 +315,7 @@ int main()
     std::printf("|--------------------|---------:|---------------------------------------------------|\n");
     bool all_ok = true;
     for (const auto& impl : kImpls) {
+        if (impl.no_verify) continue;
         size_t failures = 0;
         std::string first;
         round_trip_ok(impl.fn, data, failures, first);

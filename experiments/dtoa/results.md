@@ -606,3 +606,96 @@ rodata + ~10.4 KB text.
 - In-order-core measurement of the fused kernel (Cortex-M33 target).
 - The four exception entries would vanish under a coupled per-entry
   proof (Cox's Ivy-style); 72 B says it isn't worth the proof debt.
+
+## Addendum: closing the gap to xjb — what moved, what didn't, and why
+
+Goal: shrink fpfmt vs xjb without adding algorithmic/code complexity;
+non-CPU-specific levers first. Method: an ablation split (`core-*`
+bench entries return the raw `(d,p)` integer, skipping digit emission)
+to localize the cost before touching anything. M4 Pro, clang 21.
+
+### Where the time actually is (ablation)
+
+| Stage | ns (uniform) |
+|---|---:|
+| fpfmt `Short` core only | 10.2 |
+| dragonbox `to_decimal` core only | 8.3 |
+| fpfmt formatting layer (`to_chars − core`) | ~9.7 |
+| xjb64-full *entire* pipeline | 7.1 |
+
+The core is within 2 ns of Dragonbox. The dominant fpfmt cost is the
+**formatting layer** — larger than xjb's whole pipeline. That is the
+target.
+
+### What moved (kept)
+
+1. __Fixed-work formatter__ (`formatBase10_17`, shared by all three
+   variants). The old emitter walked a `while nd>=8 / if>=4 / if>=2`
+   ladder — data-dependent branches on random digit counts. Replaced
+   with constant work: left-justify `u = d·10^(17−nd)` (exact, <2^57)
+   and emit a fixed 1+8+8 pattern via the pair table, hierarchically
+   split (`u→hi9,lo8`; halves independent). Output byte-identical
+   (top `nd` digits unchanged; trailing zeros overwritten by the
+   exponent). ~1 ns.
+2. __Branchless exponent sign__: `p<0` was a coin flip on
+   mixed-magnitude data; folded into the sign bit
+   (`'+' − 2·(p>>31)`, `|p|` branch-free). No output change. ~0.2 ns.
+3. __Branchless reconstruction normalize__ (compact): the shift
+   `t∈{63,64}` was a ~50/50 branch; folded to `sh = 1 − (top>>127)`,
+   bit-identical (verified vs the exact reference over all 630
+   reconstructed entries).
+
+Result (median ns):
+
+| Variant | print uniform | print typical |
+|---|---:|---:|
+| fpfmt (before) | 20.8 | 19.1 |
+| __fpfmt (after)__ | __19.8__ | __18.1__ |
+| fpfmt-compact (before) | 26.5 | 22.3 |
+| __fpfmt-compact (after)__ | __25.5__ | __20.9__ |
+
+Parse is untouched by these (formatter-only) and stays at
+eisel-lemire parity (17.4 / 22.8 ns).
+
+### What didn't move (negative results, kept for the record)
+
+- __Branchless normalize is neutral on the M4__ (core-compact
+  17.6→17.6). The reconstruction is *dependency-bound*, not
+  *branch-bound* — the OoO core already hid the misprediction. Kept
+  anyway: bit-identical, cleaner, and it should help the in-order
+  Cortex-M33 (mold's target), where mispredicts aren't absorbed and
+  there's no OoO to overlap the chain. Same caveat as the fused kernel.
+- __jeaiii-style multiply formatter: analysed, not implemented.__ It is
+  a *throughput* optimisation (no division ports contended). This
+  workload converts one value at a time and is *latency*-bound; the
+  current hierarchical division-split is already ~4-deep in the
+  dependency graph (parallel halves) vs jeaiii's ~9-deep sequential
+  digit peel. jeaiii would not help here and adds code. Skipped on
+  merit, not effort.
+
+### The wall (honest)
+
+xjb's 2.7× on print is __architectural, not ISA__:
+- __One multiply, not two.__ fpfmt's `Short` scales `min` and `max`
+  (two independent `uscale`) then reconciles; xjb/Schubfach scale once
+  and derive digits by comparison. Fusing fpfmt's two into one was
+  measured *slower* on OoO (dependency chain vs parallel multiplies).
+- __No separate stringify pass.__ fpfmt materialises a shortest integer
+  `d` then converts it to ASCII; xjb generates digits *inside* the core
+  from the fixed-point form, never materialising `d`.
+
+Both together are why xjb's whole pipeline (7 ns) beats fpfmt's
+formatter alone (~10 ns). Closing them means adopting Schubfach's
+single-multiply digit generation — i.e. reimplementing xjb, which is
+the complexity this exercise is explicitly avoiding. No simple
+CPU-specific trick closes a two-pass-vs-fused gap; the only ISA lever
+left is SIMD digit emission (what Żmij adds over xjb), which is severe
+complexity and was ruled out.
+
+__Verdict__: ~5 % shaved with clean, portable, output-identical changes
+that also serve mold's in-order target; the remaining gap is a
+deliberate architecture/complexity trade, not low-hanging fruit. For
+mold, fpfmt-compact now prints at 20.9 ns typical and parses at
+eisel-lemire parity from a 1.5 KB table serving both directions — the
+relevant win remains size-per-capability, not raw print throughput
+(where xjb-compressed's 9.9 ns is unbeaten without its complexity).
