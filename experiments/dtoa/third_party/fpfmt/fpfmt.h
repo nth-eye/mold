@@ -291,7 +291,16 @@ constexpr void formatBase10_17(char* a, uint64_t u)
 // ("3.14159e+00"). Returns bytes written.
 constexpr int Fmt(char* s, uint64_t d, int p, int nd)
 {
-    formatBase10_17(s + 1, d * kPow10U64[17 - nd]);
+    // Work proportional to output length: shortest forms of real decimals
+    // (sensor/config/JSON values) have few significant digits, so the common
+    // path emits a single 8-digit block instead of the full 1+8+8. One branch,
+    // well-predicted per workload. Random doubles (nd ~16-17) take the else and
+    // pay exactly what the fixed-17 path did.
+    if (nd <= 8) {
+        write8(s + 1, uint32_t(d) * uint32_t(kPow10U64[8 - nd]));
+    } else {
+        formatBase10_17(s + 1, d * kPow10U64[17 - nd]);
+    }
     p += nd - 1;
 
     s[0] = s[1];

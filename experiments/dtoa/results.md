@@ -745,3 +745,37 @@ Caveat: static counts, not cycles; the fused kernel's own variable
 shift-adds add a few IT blocks, but multiplies dominate M33 cost so it
 still nets ahead. A cycle-accurate run on real M33 silicon is the
 honest way to close this, and is the remaining open item.
+
+## Addendum: length-adaptive formatting — the win the benchmarks were hiding
+
+"Is there nothing left?" There was, and the uniform/typical benchmarks
+were the wrong yardstick. `Short` returns the shortest digit string with
+trailing zeros trimmed, so real decimals — sensor readings, config,
+JSON (`23.5`, `1013.25`, `0.042`) — have few significant digits
+(nd = 2..6). The fixed-17 formatter padded and emitted all 17 anyway.
+
+Fix (one predictable branch): nd <= 8 emits a single 8-digit block;
+else the full 1+8+8. Work now proportional to output length. Added a
+`DTOA_SHORT` dataset that builds values from short decimal strings so
+their shortest form is genuinely short (models mold's traffic).
+
+| distribution | fpfmt | fpfmt-compact | dragonbox-full | xjb64-comp |
+|---|---:|---:|---:|---:|
+| uniform (random ~17-digit) | 20.5 | 26.6 | 18.2 | 12.8 |
+| typical (log-uniform reals) | 18.6 | 21.5 | 16.9 | 10.0 |
+| __short-decimal (mold)__ | __16.4__ | __19.3__ | 17.2 | 10.2 |
+
+- On short decimals fpfmt drops to __16.4 ns — faster than
+  dragonbox-full__ — and fpfmt-compact to 19.3 (small |p| also stays in
+  the exact band, so no reconstruction *and* adaptive formatting).
+- Cost: ~0.6 ns on uniform (the branch, always not-taken there). That
+  distribution is random 17-digit reals — not what an embedded JSON
+  serializer emits. Net win for the actual target; a wash-to-tiny-cost
+  elsewhere.
+- 0 round-trip failures on 1M values in every distribution.
+
+Lesson: the "architectural wall" is real for beating xjb on *random*
+doubles, but "nothing left" was wrong — matching the work to the data
+distribution recovered ~2 ns exactly where mold spends its time. The
+remaining gap to xjb-compressed on short data (16.4 vs 10.2) is still
+the single-multiply + fused-digit-gen architecture, unchanged.

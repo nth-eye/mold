@@ -40,6 +40,14 @@ namespace {
 // Dataset construction
 // ---------------------------------------------------------------------------
 
+// 10^k for k in [1,6], for building k-significant-digit test values.
+static uint32_t kPow10U64Small(int k)
+{
+    uint32_t v = 1;
+    for (int j = 0; j < k; ++j) v *= 10;
+    return v;
+}
+
 // When DTOA_TYPICAL is set in the environment, all values come from the
 // "typical" bucket ([1e-10, 1e10] log-uniform) — models real JSON traffic
 // where decimal exponents cluster near zero.
@@ -56,9 +64,25 @@ std::vector<double> make_dataset(size_t n)
     // 20% large magnitudes [1e10, 1e300].
     std::uniform_real_distribution<double> log_large(10.0, 300.0);
 
+    // DTOA_SHORT: model real sensor/config/JSON values — few significant
+    // digits (1..6). Build each from a short decimal string so its SHORTEST
+    // form is genuinely short (e.g. "23.5", "1013.25", "0.042"). This is the
+    // workload the fixed-17 formatter over-serves and where length-adaptive
+    // emission should pay off.
+    const bool short_mode = std::getenv("DTOA_SHORT");
+    std::uniform_int_distribution<int> nsig(1, 6);
+    std::uniform_int_distribution<int> dexp(-4, 4);
     for (size_t i = 0; i < n; ++i) {
         double sign = (rng() & 1) ? 1.0 : -1.0;
         double v = 0.0;
+        if (short_mode) {
+            int k = nsig(rng);
+            uint32_t mant = 1 + rng() % kPow10U64Small(k);   // k-digit mantissa
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%ue%d", mant, dexp(rng) - (k - 1));
+            out.push_back(sign * std::strtod(buf, nullptr));
+            continue;
+        }
         uint32_t bucket = std::getenv("DTOA_TYPICAL") ? 0 : rng() % 100;
         if (bucket < 60) {
             v = std::pow(10.0, log_typical(rng));
