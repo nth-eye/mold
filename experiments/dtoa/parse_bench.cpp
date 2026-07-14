@@ -30,6 +30,7 @@
 
 #include "mold/conv/eisel_lemire/fast_float.hpp"
 #include "third_party/fpfmt/fpfmt.h"
+#include "third_party/fpfmt/fpfmt_compact.h"
 #include "third_party/xjb/ftoa.h"
 
 namespace {
@@ -114,6 +115,22 @@ double parse_fpfmt(const input_t& in)
     return neg ? -v : v;
 }
 
+double parse_fpfmt_compact(const input_t& in)
+{
+    const char* s = in.text.data();
+    size_t len = in.text.size();
+    bool neg = len && s[0] == '-';
+    if (neg) {
+        s++;
+        len--;
+    }
+    double v = 0;
+    if (!fpfmt_compact::ParseText(s, len, v)) {
+        return std::nan("");
+    }
+    return neg ? -v : v;
+}
+
 struct impl_t {
     const char* name;
     parse_fn fn;
@@ -123,6 +140,7 @@ const impl_t kImpls[] = {
     {"strtod",       parse_strtod},
     {"eisel-lemire", parse_eisel_lemire},
     {"fpfmt",        parse_fpfmt},
+    {"fpfmt-compact", parse_fpfmt_compact},
 };
 
 bool bit_equal(double a, double b)

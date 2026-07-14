@@ -27,6 +27,7 @@
 #include "third_party/xjb/ftoa.h"
 #include "third_party/xjb_constexpr/xjb64_comp.h"
 #include "third_party/fpfmt/fpfmt.h"
+#include "third_party/fpfmt/fpfmt_compact.h"
 
 // xjb compressed lives in a different namespace.
 namespace xjb_comp {
@@ -39,6 +40,9 @@ namespace {
 // Dataset construction
 // ---------------------------------------------------------------------------
 
+// When DTOA_TYPICAL is set in the environment, all values come from the
+// "typical" bucket ([1e-10, 1e10] log-uniform) — models real JSON traffic
+// where decimal exponents cluster near zero.
 std::vector<double> make_dataset(size_t n)
 {
     std::mt19937_64 rng(0xC0FFEE);
@@ -55,7 +59,7 @@ std::vector<double> make_dataset(size_t n)
     for (size_t i = 0; i < n; ++i) {
         double sign = (rng() & 1) ? 1.0 : -1.0;
         double v = 0.0;
-        uint32_t bucket = rng() % 100;
+        uint32_t bucket = std::getenv("DTOA_TYPICAL") ? 0 : rng() % 100;
         if (bucket < 60) {
             v = std::pow(10.0, log_typical(rng));
         } else if (bucket < 80) {
@@ -133,6 +137,16 @@ size_t write_fpfmt(double v, char* buf)
     return size_t(fpfmt::to_chars(v, buf));
 }
 
+size_t write_fpfmt_compact(double v, char* buf)
+{
+    return size_t(fpfmt_compact::to_chars(v, buf));
+}
+
+size_t write_fpfmt_fused(double v, char* buf)
+{
+    return size_t(fpfmt_compact::to_chars_fulltab_fused(v, buf));
+}
+
 struct impl_t {
     const char* name;
     write_fn fn;
@@ -146,6 +160,8 @@ const impl_t kImpls[] = {
     {"xjb64-constexpr",   write_xjb_constexpr},
     {"schubfach-mini",    write_schubfach_mini},
     {"fpfmt",             write_fpfmt},
+    {"fpfmt-compact",     write_fpfmt_compact},
+    {"fpfmt-fused",       write_fpfmt_fused},
 };
 
 // ---------------------------------------------------------------------------

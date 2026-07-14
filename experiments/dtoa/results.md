@@ -509,3 +509,100 @@ fpfmt is table-heavy (1.1 KB of parse code, no fallback — it __rejects__
   printing (Ryū Printf's tables for that are ~105 KB) or wants one
   auditable ~300-line implementation for everything at a relaxed size
   budget. Neither is mold's situation.
+
+## Addendum: fpfmt-compact — R&D on table compression + multiplication fusion
+
+Research question: can fpfmt's 10,960 B unified table be compressed
+Dragonbox-style *without* losing the exactness contract that makes its
+`uscale` primitive serve parsing and fixed-width printing (not just
+shortest printing, where Schubfach-lineage slack makes compression easy)?
+
+### Theory (all machine-checked, exact arithmetic)
+
+1. __Exactness is localized.__ A scaled result `x·2^e·10^p` can be an
+   exact quarter-integer only for `p ∈ [-27, 27]`: negative p needs
+   `5^|p| | x` (impossible for 64-bit x beyond 5^27), positive p forces
+   the uscale shift `s ≤ 62 − 2.32p < 1` past p = 26-27 (using the ≥ 11
+   trailing-zero bits of print mantissas). Outside the band, sticky ≡ 1
+   and only a one-sided error margin is needed.
+2. __Margins scale with 2^(s+tz).__ Enumerating every caller
+   (FixedWidth n ≤ 18, Short incl. skewed/subnormal, Parse d ≤ 19
+   digits) gives per-entry reachability classes (p, s, tz) where tz =
+   guaranteed trailing zeros of x. Worst class anywhere: s + tz = 8.
+3. __Per-entry worst case, exactly.__ For each of 1,737 Pareto-minimal
+   classes, the exact minimum distance of `x·pm_true` below the next
+   `2^(128+s)` grid point over all reachable x was computed with a
+   continued-fraction ladder (`min_mod`: exact min of `a·x mod m`,
+   validated brute-force). Requirement: distance > (ε+1)·2^64 where ε is
+   the reconstruction error.
+4. __Reconstruction is one-sided.__ Entries rebuilt at runtime as
+   `ceil(base(10^27j) · lj(5^k) / 2^t)` from exact-ceiling bases satisfy
+   `pm_r ∈ [true, true + 2.52)`; ceiling composition preserves the
+   one-sidedness the carry-blocking argument needs.
+5. __Four exceptions.__ p ∈ {198, 199, 205, −184} lack decoupled
+   headroom and are stored exactly (72 B). Notably κ(199) = 0.77: even
+   the *full* table has < 1 ulp of decoupled margin there (Parse b=64
+   class) — it is correct only through coupled analysis. Worst-case
+   inputs derived from the ladder pass for both tables, but exceptions
+   cost nothing and keep the proof decoupled.
+
+### Layout (1,560 B, 7.0× smaller; 9.9× possible without the hot-band merge)
+
+| Piece | Size | Role |
+|---|---:|---|
+| `kExact[55]` | 880 B | p ∈ [−27,27] exact (the only exactness-capable band; single range check = predictable hot path for real JSON traffic) |
+| `kPow5[28]` | 224 B | reconstruction multipliers |
+| `kBase[24]` | 384 B | every 27th power, exact 128-bit ceilings |
+| `kExc[4]` + keys | 72 B | margin exceptions |
+
+### Verification
+
+- Python model: reconstructed lookup ≡ layout for all 685 entries;
+  per-entry adversarial worst-x (both grid sides, from the CF ladder):
+  0 failures; full differential suites vs CPython (Short 172k incl. all
+  2^k and subnormals, Parse 150k + underflow band, FixedWidth 60k,
+  round-trip 50k): 0 mismatches.
+- Fused Short ≡ unfused Short on 232k values: bit-identical.
+- C++ harness: 1M-value print round-trip 0 failures; both parse sets 0.
+- Bonus: the reachability enumeration exposed a port bug in fpfmt.h
+  (shift ≥ 64 for extreme-underflow parses like `1e-343`; Go semantics
+  return 0, the `s & 63` mask did not) — fixed and regression-tested.
+
+### Results (M4 Pro, clang 21, same harness)
+
+| Variant | Table rodata | Print uniform | Print typical | Parse shortest | Parse 17-digit |
+|---|---:|---:|---:|---:|---:|
+| fpfmt (full, unfused)   | 10,960 B | 20.8 ns | 19.1 ns | 22.8 ns | 17.4 ns |
+| fpfmt-fused (full)      | 10,960 B | 22.1 ns | 20.3 ns | — | — |
+| __fpfmt-compact__ (fused) | __1,560 B__ | 26.5 ns | 22.3 ns | 25.4 ns | 20.0 ns |
+| xjb64-compressed        |    536 B | 12.8 ns |  9.9 ns | — | — |
+| eisel-lemire (compact)  |  1,256 B | — | — | 23.7 ns | 20.3 ns |
+
+- __Compression cost__: ≈ +3–4 ns on uniform exponents, ≈ +2 ns on
+  typical traffic (exact band needs no reconstruction).
+- __Fusion finding (negative result worth having)__: replacing Short's
+  2–3 independent wide multiplies with 1 multiply + shift-adds is ~1.3 ns
+  *slower* on the M4 — the multiplies were independent and executed in
+  parallel; fusion trades throughput work for a serial dependency chain.
+  xjb's speed comes from shorter dependency chains, not fewer
+  multiplications. On in-order Cortex-M (where 64×64→128 is 4+ real
+  multiplies) the fused kernel should invert to a win — unmeasured,
+  needs a target build.
+- __Parse parity__: fpfmt-compact parse ≈ eisel-lemire-compact speed at
+  comparable table size — while the same 1.5 KB table also serves
+  printing. The missing piece for mold remains a >19-significant-digit
+  fallback (JSON legality), which fast_float carries ~8.9 KB of bigint
+  code for.
+
+### Standalone footprint (both directions)
+
+fpfmt-compact: ~1.9 KB rodata (1,560 + digit tables) + ~2.5 KB text.
+For comparison: xjb-comp print + eisel-lemire-compact parse ≈ 1.8 KB
+rodata + ~10.4 KB text.
+
+### Open items
+
+- float32 analog (xjb ships one in 64 B; the same analysis applies).
+- In-order-core measurement of the fused kernel (Cortex-M33 target).
+- The four exception entries would vanish under a coupled per-entry
+  proof (Cox's Ivy-style); 72 B says it isn't worth the proof debt.
