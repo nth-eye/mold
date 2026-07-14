@@ -699,3 +699,49 @@ mold, fpfmt-compact now prints at 20.9 ns typical and parses at
 eisel-lemire parity from a 1.5 KB table serving both directions — the
 relevant win remains size-per-capability, not raw print throughput
 (where xjb-compressed's 9.9 ns is unbeaten without its complexity).
+
+## Addendum: rough Cortex-M33 check (static ISA, not cycles)
+
+mold's real target is Cortex-M33 (32-bit, in-order, minimal branch
+prediction, no HW 64x64->128). No cycle-accurate M-profile sim was on
+hand and QEMU is functional-only, so instead of fake "ns" this is a
+static instruction count of the hot kernels cross-compiled with clang
+(`--target=arm-none-eabi -mcpu=cortex-m33 -mthumb`,
+`experiments/dtoa/m33_isa_probe.cpp`). Two findings, one of them a
+blocker:
+
+### Blocker: the port doesn't build for M33 as-is
+
+`__int128` is rejected by clang for 32-bit M-profile
+("not supported on this target"). fpfmt/​fpfmt_compact use `__uint128_t`
+throughout (uscale, reconstruction, fused kernel), so an M33 build
+needs a portable u128 (uint64/uint32-limb) layer first — a
+`mul64()->{hi,lo}` folding to UMULL/UMLAL/UMAAL. Not hard, but real work
+that the x86/ARM64 `__int128` shortcut hides. The probe includes the
+stand-in layer.
+
+### The OoO conclusions partly invert on M33 (static mul / IT counts)
+
+| kernel | wide muls | IT / cond-branch |
+|---|---:|---:|
+| recon (constant-shift, shipped) | 8 | 1 |
+| recon (variable-shift "branchless") | 8 | 7 |
+| Short core unfused (2 uscale) | 8 | 0 |
+| Short core fused (1 mul + shift-adds) | 4 | 4 |
+
+- __Fused Short halves the multiply count (4 vs 8).__ On the OoO M4 the
+  two unfused multiplies were independent and ran in parallel, so fusion
+  was neutral/slightly negative; on M33, where each 64x64 is ~4
+  UMULL-class ops and there is no OoO overlap, halving the wide-multiply
+  count is a real win. So compact's fused kernel — chosen "for the
+  in-order target" on faith earlier — is now backed by the count.
+- __The variable-shift "branchless" normalize is worse everywhere__:
+  neutral on OoO (dependency-bound), and on M33 the 64-bit variable shift
+  lowers to IT-guarded Thumb (7 IT blocks vs 1 branch). __Reverted__ to
+  the constant-shift branchy form, which is best on both. A bet that
+  measurement killed — the value of actually looking.
+
+Caveat: static counts, not cycles; the fused kernel's own variable
+shift-adds add a few IT blocks, but multiplies dominate M33 cost so it
+still nets ahead. A cycle-accurate run on real M33 silicon is the
+honest way to close this, and is the remaining open item.

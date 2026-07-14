@@ -62,15 +62,21 @@ constexpr scaler_t prescale(int e, int p, int lp)
         __uint128_t top = ph + (pl >> 64);          // < 2^128, no overflow
         uint64_t low = (uint64_t)pl;
 
-        // Branchless normalize: the shift t in {63,64} depends on top's high
-        // bit, which is ~50/50 across entries -> unpredictable branch. Fold
-        // it into arithmetic (sh = 0 or 1). Bit-identical to the branchy form
-        // (verified against the exact reference over all 630 reconstructed p).
-        uint32_t sh = 1u - uint32_t(top >> 127);
-        __uint128_t R = (top << sh) | (__uint128_t(low >> 63) & sh);
-        R += ((uint64_t)(low << sh) != 0);          // one-sided ceiling
+        // Normalize to [2^127, 2^128) with a one-sided ceiling. Uses only
+        // CONSTANT shifts: the "branchless" variable-shift form (sh<<var) was
+        // measured neutral on OoO (dependency-bound, not branch-bound) and
+        // *worse* on Cortex-M33, where a 64-bit variable shift lowers to
+        // IT-guarded Thumb sequences (7 IT blocks vs 1 here). Constant shifts
+        // win on both. The branch below is the only conditional and is cheap.
+        __uint128_t R;
+        if ((uint64_t)(top >> 127) & 1) {
+            R = top + (low != 0);                   // t = 64
+        } else {
+            R = (top << 1) | (low >> 63);           // t = 63
+            R += (uint64_t)(low << 1) != 0;
+        }
         // Verified offline: R in [2^127, 2^128 - 2^64) for every reachable p,
-        // so the ceiling increments above cannot overflow.
+        // so the ceiling increments cannot overflow.
         hi = (uint64_t)(R >> 64) + ((uint64_t)R != 0);
         lo = (uint64_t)(0 - (uint64_t)R);           // hi*2^64 - R
     }
