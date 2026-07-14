@@ -21,6 +21,7 @@
 #include <cstring>
 
 #include "fpfmt_table.h"
+#include "fpfmt_u128.h"
 
 namespace fpfmt {
 
@@ -106,12 +107,12 @@ constexpr scaler_t prescale(int e, int p, int lp)
 constexpr unrounded uscale(uint64_t x, scaler_t c)
 {
     const unsigned s = unsigned(c.s) & 63;
-    __uint128_t full = (__uint128_t)x * c.hi;
-    uint64_t hi = uint64_t(full >> 64);
-    uint64_t mid = uint64_t(full);
+    u128 full = u128_mul(x, c.hi);
+    uint64_t hi = u128_hi(full);
+    uint64_t mid = u128_lo(full);
     uint64_t sticky = 1;
     if ((hi & ((uint64_t(1) << s) - 1)) == 0) {
-        uint64_t mid2 = uint64_t(((__uint128_t)x * c.lo) >> 64);
+        uint64_t mid2 = u128_hi(u128_mul(x, c.lo));
         sticky = uint64_t(mid - mid2) > 1;
         hi -= (mid < mid2);
     }

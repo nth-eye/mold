@@ -779,3 +779,41 @@ doubles, but "nothing left" was wrong — matching the work to the data
 distribution recovered ~2 ns exactly where mold spends its time. The
 remaining gap to xjb-compressed on short data (16.4 vs 10.2) is still
 the single-multiply + fused-digit-gen architecture, unchanged.
+
+## Addendum: u128 portability layer — compiles for Cortex-M33
+
+The M33 blocker from the ISA probe (clang rejects `__int128` on 32-bit
+M-profile) is resolved with a tiny dual-path shim,
+`third_party/fpfmt/fpfmt_u128.h`:
+
+- native `unsigned __int128` when `__SIZEOF_INT128__` is defined
+  (x86-64, ARM64) — every primitive folds to 1-2 instructions, so the
+  M4 bench and desktop path are unchanged;
+- an explicit `{hi,lo}` struct with schoolbook arithmetic otherwise
+  (Cortex-M33), reachable anywhere via `-DFPFMT_NO_INT128`.
+
+The kernels (`uscale`, compact `prescale`/`uscale_from_A`/`Short`) were
+rewritten to route their nine 128-bit operations through the shim
+(`u128_mul`, `u128_add/sub/add64/or64/shl1/shl64`, `u128_hi/lo`). Same
+source both ways.
+
+Validation:
+- __Correctness of both paths__: a differential harness (to_chars ->
+  strtod round-trip + full/compact string agreement) over ~2,000,000
+  random doubles plus short-decimal/edge cases — __0 failures on the
+  native path AND 0 on the forced-portable path__ (`-DFPFMT_NO_INT128`),
+  identical output.
+- __M4 regression__: bench round-trip still 0 failures, timings
+  unchanged (native primitives inline to the prior code).
+- __M33 ISA acceptance__: the portable shim cross-compiles for
+  `-mcpu=cortex-m33 -mthumb` and lowers the 64x64->128 multiply to __4
+  hardware multiply instructions, with zero `__int128` references and
+  zero compiler-rt libcalls__ (`__multi3`/`__aeabi_*`) — self-contained
+  M-profile code, no runtime-library dependency for the 128-bit math.
+  (Cross-compiled here by stubbing `<cstdint>`, which this host lacks
+  for bare metal but mold's Zephyr toolchain provides.)
+
+Net: fpfmt-compact now builds for mold's actual target. The remaining
+open item (real-silicon cycle timing) is unchanged; everything the
+static probe predicted — fused kernel halves M33 multiplies, constant
+shifts beat variable — now sits on a base that actually compiles there.

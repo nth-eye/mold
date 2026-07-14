@@ -30,6 +30,16 @@ namespace fpfmt_compact {
 using fpfmt::decimal_t;
 using fpfmt::scaler_t;
 using fpfmt::unrounded;
+using fpfmt::u128;
+using fpfmt::u128_mul;
+using fpfmt::u128_shl64;
+using fpfmt::u128_add;
+using fpfmt::u128_sub;
+using fpfmt::u128_add64;
+using fpfmt::u128_or64;
+using fpfmt::u128_shl1;
+using fpfmt::u128_hi;
+using fpfmt::u128_lo;
 
 // ---------------------------------------------------------------------------
 // Compact prescale: table lookup or runtime reconstruction.
@@ -57,10 +67,10 @@ constexpr scaler_t prescale(int e, int p, int lp)
         uint64_t F = f5 << std::countl_zero(f5);
 
         // 192-bit product base * F; keep top 128 with one-sided ceiling.
-        __uint128_t ph = (__uint128_t)b.hi * F;
-        __uint128_t pl = (__uint128_t)b.lo * F;
-        __uint128_t top = ph + (pl >> 64);          // < 2^128, no overflow
-        uint64_t low = (uint64_t)pl;
+        u128 ph = u128_mul(b.hi, F);
+        u128 pl = u128_mul(b.lo, F);
+        u128 top = u128_add64(ph, u128_hi(pl));      // ph + (pl >> 64)
+        uint64_t low = u128_lo(pl);
 
         // Normalize to [2^127, 2^128) with a one-sided ceiling. Uses only
         // CONSTANT shifts: the "branchless" variable-shift form (sh<<var) was
@@ -68,17 +78,17 @@ constexpr scaler_t prescale(int e, int p, int lp)
         // *worse* on Cortex-M33, where a 64-bit variable shift lowers to
         // IT-guarded Thumb sequences (7 IT blocks vs 1 here). Constant shifts
         // win on both. The branch below is the only conditional and is cheap.
-        __uint128_t R;
-        if ((uint64_t)(top >> 127) & 1) {
-            R = top + (low != 0);                   // t = 64
+        u128 R;
+        if ((u128_hi(top) >> 63) & 1) {               // top >> 127
+            R = u128_add64(top, low != 0);            // t = 64
         } else {
-            R = (top << 1) | (low >> 63);           // t = 63
-            R += (uint64_t)(low << 1) != 0;
+            R = u128_or64(u128_shl1(top), low >> 63); // t = 63
+            R = u128_add64(R, (low << 1) != 0);
         }
         // Verified offline: R in [2^127, 2^128 - 2^64) for every reachable p,
         // so the ceiling increments cannot overflow.
-        hi = (uint64_t)(R >> 64) + ((uint64_t)R != 0);
-        lo = (uint64_t)(0 - (uint64_t)R);           // hi*2^64 - R
+        hi = u128_hi(R) + (u128_lo(R) != 0);
+        lo = (uint64_t)(0 - u128_lo(R));              // hi*2^64 - R
     }
     return {hi, lo, -(e + lp + 3)};
 }
@@ -88,14 +98,14 @@ constexpr scaler_t prescale(int e, int p, int lp)
 // Semantics identical to fpfmt::uscale.
 // ---------------------------------------------------------------------------
 
-constexpr unrounded uscale_from_A(__uint128_t A, uint64_t x, scaler_t c)
+constexpr unrounded uscale_from_A(u128 A, uint64_t x, scaler_t c)
 {
     const unsigned s = unsigned(c.s) & 63;
-    uint64_t hi = uint64_t(A >> 64);
-    uint64_t mid = uint64_t(A);
+    uint64_t hi = u128_hi(A);
+    uint64_t mid = u128_lo(A);
     uint64_t sticky = 1;
     if ((hi & ((uint64_t(1) << s) - 1)) == 0) {
-        uint64_t mid2 = uint64_t(((__uint128_t)x * c.lo) >> 64);
+        uint64_t mid2 = u128_hi(u128_mul(x, c.lo));
         sticky = uint64_t(mid - mid2) > 1;
         hi -= (mid < mid2);
     }
@@ -131,9 +141,9 @@ constexpr decimal_t Short_impl(double f)
 
     const scaler_t pre = Prescale(e, p, fpfmt::log2Pow10(p));
 
-    const __uint128_t A = (__uint128_t)m * pre.hi;          // the one multiply
-    const __uint128_t Amn = A - ((__uint128_t)pre.hi << lo_sh);
-    const __uint128_t Amx = A + ((__uint128_t)pre.hi << hi_sh);
+    const u128 A = u128_mul(m, pre.hi);                     // the one multiply
+    const u128 Amn = u128_sub(A, u128_shl64(pre.hi, lo_sh));
+    const u128 Amx = u128_add(A, u128_shl64(pre.hi, hi_sh));
 
     uint64_t dmin = fpfmt::u_ceil(uscale_from_A(Amn, m - (uint64_t(1) << lo_sh), pre) + odd);
     uint64_t dmax = fpfmt::u_floor(uscale_from_A(Amx, m + (uint64_t(1) << hi_sh), pre) - odd);
