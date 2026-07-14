@@ -1,0 +1,456 @@
+// fpfmt: C++ port of Russ Cox's unrounded-scaling float conversion.
+//
+// Source algorithm and reference Go code:
+//   "Floating-Point Printing and Parsing Can Be Simple And Fast"
+//   https://research.swtch.com/fp (January 2026), code at rsc.io/fpfmt
+//   (BSD-3-Clause, Copyright Russ Cox / Go Authors).
+//
+// This is a line-for-line transcription of the post's Go functions
+// (unpack64/pack64, uscale with the omit-needless-multiplications
+// optimization, Short, Parse, ParseText, trimZeros, Fmt) into C++.
+// The power table lives in fpfmt_table.h.
+//
+// Scope matches the post: Short (shortest round-trip), Parse (<= 19
+// digits), Fmt (exponential layout). Zero/inf/nan/sign handled by the
+// caller-facing wrappers at the bottom.
+
+#pragma once
+
+#include <bit>
+#include <cstdint>
+#include <cstring>
+
+#include "fpfmt_table.h"
+
+namespace fpfmt {
+
+// ---------------------------------------------------------------------------
+// Unrounded numbers: integer value << 2 | half-bit | sticky-bit.
+// ---------------------------------------------------------------------------
+
+using unrounded = uint64_t;
+
+constexpr uint64_t u_floor(unrounded u) { return u >> 2; }
+constexpr uint64_t u_round(unrounded u) { return (u + 1 + ((u >> 2) & 1)) >> 2; }
+constexpr uint64_t u_ceil(unrounded u) { return (u + 3) >> 2; }
+
+// unmin returns the minimum unrounded that rounds to x.
+constexpr unrounded u_min(uint64_t x) { return (x << 2) - 2; }
+
+// ---------------------------------------------------------------------------
+// Bit packing (float64 <-> m * 2^e with m left-justified to 64 bits).
+// ---------------------------------------------------------------------------
+
+constexpr int kMantShift = 11;          // 64 - 53
+constexpr int kMinExp = -(1074 + kMantShift);
+
+struct unpacked_t {
+    uint64_t m;
+    int e;
+};
+
+// unpack64 returns m, e such that f = m * 2^e, with m's high bit set
+// (except subnormal m == 0 handled by caller as zero).
+constexpr unpacked_t unpack64(double f)
+{
+    uint64_t b = std::bit_cast<uint64_t>(f);
+    uint64_t m = (uint64_t(1) << 63) | ((b & ((uint64_t(1) << 52) - 1)) << kMantShift);
+    int e = int((b >> 52) & ((1 << kMantShift) - 1));
+    if (e == 0) {
+        m &= ~(uint64_t(1) << 63);
+        int s = std::countl_zero(m);
+        return {m << s, kMinExp - s};
+    }
+    return {m, (e - 1) + kMinExp};
+}
+
+// pack64 takes a 53-bit mantissa m and exponent e, returns m * 2^e.
+constexpr double pack64(uint64_t m, int e)
+{
+    if ((m & (uint64_t(1) << 52)) == 0) {
+        return std::bit_cast<double>(m);    // subnormal (e == -1074 by construction)
+    }
+    return std::bit_cast<double>((m & ~(uint64_t(1) << 52)) | (uint64_t(1075 + e) << 52));
+}
+
+// ---------------------------------------------------------------------------
+// Fixed-point log approximations (exact over required domains).
+// ---------------------------------------------------------------------------
+
+constexpr int log10Pow2(int x) { return (x * 78913) >> 18; }
+constexpr int log2Pow10(int x) { return (x * 108853) >> 15; }
+
+// skewed computes ⌊e*log10(2) - log10(4/3)⌋ for power-of-two footprints.
+constexpr int skewed(int e) { return (e * 631305 - 261663) >> 21; }
+
+// ---------------------------------------------------------------------------
+// Fast unrounded scaling: uscale(x, e, p) = <x * 2^e * 10^p>.
+// ---------------------------------------------------------------------------
+
+struct scaler_t {
+    uint64_t hi, lo;    // pm = hi*2^64 - lo (128-bit ceiling of 10^p / 2^pe)
+    int s;              // right shift applied to the top product word
+};
+
+// prescale returns the scaling constants for e, p. lp must be log2Pow10(p).
+constexpr scaler_t prescale(int e, int p, int lp)
+{
+    const pm_hi_lo_t pm = kPow10Tab[p - kPow10Min];
+    return {pm.hi, pm.lo, -(e + lp + 3)};
+}
+
+// uscale returns unround(x * 2^e * 10^p) for c = prescale(e, p, log2Pow10(p)).
+// The caller must left-justify x so its high bit is set.
+// s stays in (0, 64) over all reachable inputs (see post's proof; also
+// asserted over the differential test domain).
+constexpr unrounded uscale(uint64_t x, scaler_t c)
+{
+    const unsigned s = unsigned(c.s) & 63;
+    __uint128_t full = (__uint128_t)x * c.hi;
+    uint64_t hi = uint64_t(full >> 64);
+    uint64_t mid = uint64_t(full);
+    uint64_t sticky = 1;
+    if ((hi & ((uint64_t(1) << s) - 1)) == 0) {
+        uint64_t mid2 = uint64_t(((__uint128_t)x * c.lo) >> 64);
+        sticky = uint64_t(mid - mid2) > 1;
+        hi -= (mid < mid2);
+    }
+    return (hi >> s) | sticky;
+}
+
+// ---------------------------------------------------------------------------
+// trimZeros: exact-division zero trimming (Dragonbox-style, from the post).
+// ---------------------------------------------------------------------------
+
+struct decimal_t {
+    uint64_t d;
+    int p;      // value = d * 10^p
+};
+
+constexpr decimal_t trimZeros(uint64_t x, int p)
+{
+    constexpr uint64_t kMax = ~uint64_t(0);
+    constexpr uint64_t inv5p8 = 0xc767074b22e90e21;    // inverse of 5^8
+    constexpr uint64_t inv5p4 = 0xd288ce703afb7e91;    // inverse of 5^4
+    constexpr uint64_t inv5p2 = 0x8f5c28f5c28f5c29;    // inverse of 5^2
+    constexpr uint64_t inv5 = 0xcccccccccccccccd;      // inverse of 5
+
+    // Cut 1 zero, or else return.
+    if (uint64_t d = std::rotr(x * inv5, 1); d <= kMax / 10) {
+        x = d;
+        p += 1;
+    } else {
+        return {x, p};
+    }
+    // Cut 8 zeros, then 4, then 2, then 1.
+    if (uint64_t d = std::rotr(x * inv5p8, 8); d <= kMax / 100000000) {
+        x = d;
+        p += 8;
+    }
+    if (uint64_t d = std::rotr(x * inv5p4, 4); d <= kMax / 10000) {
+        x = d;
+        p += 4;
+    }
+    if (uint64_t d = std::rotr(x * inv5p2, 2); d <= kMax / 100) {
+        x = d;
+        p += 2;
+    }
+    if (uint64_t d = std::rotr(x * inv5, 1); d <= kMax / 10) {
+        x = d;
+        p += 1;
+    }
+    return {x, p};
+}
+
+// ---------------------------------------------------------------------------
+// Short: shortest decimal d * 10^p that round-trips to f.
+// Caller guarantees f is finite, positive, non-zero.
+// ---------------------------------------------------------------------------
+
+constexpr decimal_t Short(double f)
+{
+    constexpr int kShortMinExp = -1085;
+
+    auto [m, e] = unpack64(f);
+
+    uint64_t min;
+    int p;
+    int z = 11;    // extra zero bits at bottom of m; 11 for 53-bit m
+    if (m == (uint64_t(1) << 63) && e > kShortMinExp) {
+        p = -skewed(e + z);
+        min = m - (uint64_t(1) << (z - 2));    // min = m - 1/4 * 2^(e+z)
+    } else {
+        if (e < kShortMinExp) {
+            z = 11 + (kShortMinExp - e);
+        }
+        p = -log10Pow2(e + z);
+        min = m - (uint64_t(1) << (z - 1));    // min = m - 1/2 * 2^(e+z)
+    }
+    uint64_t max = m + (uint64_t(1) << (z - 1));    // max = m + 1/2 * 2^(e+z)
+    unrounded odd = (m >> z) & 1;
+
+    const scaler_t pre = prescale(e, p, log2Pow10(p));
+    uint64_t dmin = u_ceil(uscale(min, pre) + odd);     // nudge(+odd).ceil()
+    uint64_t dmax = u_floor(uscale(max, pre) - odd);    // nudge(-odd).floor()
+
+    if (uint64_t d = dmax / 10; d * 10 >= dmin) {
+        return trimZeros(d, -(p - 1));
+    }
+    uint64_t d = dmin;
+    if (d < dmax) {
+        d = u_round(uscale(m, pre));
+    }
+    return {d, -p};
+}
+
+// ---------------------------------------------------------------------------
+// Parse: round d * 10^p to nearest float64. d <= 19 digits,
+// p in [kPow10Min, kPow10Max] (caller clamps under/overflow outside).
+// ---------------------------------------------------------------------------
+
+constexpr double Parse(uint64_t d, int p)
+{
+    int b = 64 - std::countl_zero(d);
+    int lp = log2Pow10(p);
+    int e = 53 - b - lp;
+    if (e > 1074) e = 1074;
+    unrounded u = uscale(d << (64 - b), prescale(e - (64 - b), p, lp));
+
+    // Branch-free handling of one extra bit.
+    int s = u >= u_min(uint64_t(1) << 53);
+    u = (u >> s) | (u & 1);
+    e = e - s;
+
+    // Overflow: m < 2^53, so value < 2^1024 iff -e <= 971;
+    // DBL_MAX = (2^53 - 1) * 2^971, so -e > 971 means infinity.
+    if (e < -971) {
+        return __builtin_huge_val();
+    }
+
+    return pack64(u_round(u), -e);
+}
+
+// ---------------------------------------------------------------------------
+// Digit formatting (from the post: 2-digit pair table, unrolled).
+// ---------------------------------------------------------------------------
+
+inline constexpr char kI2a[201] =
+    "00010203040506070809"
+    "10111213141516171819"
+    "20212223242526272829"
+    "30313233343536373839"
+    "40414243444546474849"
+    "50515253545556575859"
+    "60616263646566676869"
+    "70717273747576777879"
+    "80818283848586878889"
+    "90919293949596979899";
+
+inline constexpr uint64_t kPow10U64[20] = {
+    1ull, 10ull, 100ull, 1000ull, 10000ull, 100000ull, 1000000ull,
+    10000000ull, 100000000ull, 1000000000ull, 10000000000ull,
+    100000000000ull, 1000000000000ull, 10000000000000ull,
+    100000000000000ull, 1000000000000000ull, 10000000000000000ull,
+    100000000000000000ull, 1000000000000000000ull, 10000000000000000000ull,
+};
+
+// Digits returns the number of decimal digits in d (d > 0).
+constexpr int Digits(uint64_t d)
+{
+    int nd = log10Pow2(64 - std::countl_zero(d));
+    return nd + (d >= kPow10U64[nd]);
+}
+
+// formatBase10 writes exactly n digits of u into a[0..n).
+constexpr void formatBase10(char* a, int n, uint64_t u)
+{
+    int nd = n;
+    while (nd >= 8) {
+        uint32_t x3210 = uint32_t(u % 100000000);
+        u /= 100000000;
+        uint32_t x32 = x3210 / 10000, x10 = x3210 % 10000;
+        uint32_t x1 = (x10 / 100) * 2, x0 = (x10 % 100) * 2;
+        uint32_t x3 = (x32 / 100) * 2, x2 = (x32 % 100) * 2;
+        a[nd - 1] = kI2a[x0 + 1];
+        a[nd - 2] = kI2a[x0];
+        a[nd - 3] = kI2a[x1 + 1];
+        a[nd - 4] = kI2a[x1];
+        a[nd - 5] = kI2a[x2 + 1];
+        a[nd - 6] = kI2a[x2];
+        a[nd - 7] = kI2a[x3 + 1];
+        a[nd - 8] = kI2a[x3];
+        nd -= 8;
+    }
+    uint32_t x = uint32_t(u);
+    if (nd >= 4) {
+        uint32_t x10 = x % 10000;
+        x /= 10000;
+        uint32_t x1 = (x10 / 100) * 2, x0 = (x10 % 100) * 2;
+        a[nd - 1] = kI2a[x0 + 1];
+        a[nd - 2] = kI2a[x0];
+        a[nd - 3] = kI2a[x1 + 1];
+        a[nd - 4] = kI2a[x1];
+        nd -= 4;
+    }
+    if (nd >= 2) {
+        uint32_t x0 = (x % 100) * 2;
+        x /= 100;
+        a[nd - 1] = kI2a[x0 + 1];
+        a[nd - 2] = kI2a[x0];
+        nd -= 2;
+    }
+    if (nd > 0) {
+        a[0] = char('0' + x);
+    }
+}
+
+// Fmt formats d * 10^p (nd = Digits(d)) into s in exponential notation
+// ("3.14159e+00"). Returns bytes written.
+constexpr int Fmt(char* s, uint64_t d, int p, int nd)
+{
+    formatBase10(s + 1, nd, d);
+    p += nd - 1;
+
+    s[0] = s[1];
+    int n = nd;
+    if (n > 1) {
+        s[1] = '.';
+        n++;
+    }
+
+    s[n] = 'e';
+    if (p < 0) {
+        s[n + 1] = '-';
+        p = -p;
+    } else {
+        s[n + 1] = '+';
+    }
+    if (p < 100) {
+        s[n + 2] = kI2a[p * 2];
+        s[n + 3] = kI2a[p * 2 + 1];
+        return n + 4;
+    }
+    s[n + 2] = char('0' + p / 100);
+    s[n + 3] = kI2a[(p % 100) * 2];
+    s[n + 4] = kI2a[(p % 100) * 2 + 1];
+    return n + 5;
+}
+
+// ---------------------------------------------------------------------------
+// Caller-facing wrappers.
+// ---------------------------------------------------------------------------
+
+// to_chars: shortest round-trip form of any finite double (plus inf/nan
+// spellings), exponential layout. Returns bytes written.
+constexpr int to_chars(double v, char* buf)
+{
+    char* s = buf;
+    uint64_t bits = std::bit_cast<uint64_t>(v);
+    if (bits >> 63) {
+        *s++ = '-';
+        bits &= ~(uint64_t(1) << 63);
+        v = std::bit_cast<double>(bits);
+    }
+    if (bits == 0) {
+        *s++ = '0';
+        return int(s - buf);
+    }
+    if ((bits >> 52) == 0x7ff) {    // inf or nan
+        const char* t = (bits << 12) ? "nan" : "inf";
+        s[0] = t[0];
+        s[1] = t[1];
+        s[2] = t[2];
+        return int(s - buf) + 3;
+    }
+    auto [d, p] = Short(v);
+    return int(s - buf) + Fmt(s, d, p, Digits(d));
+}
+
+// ParseText: parse a decimal string (no sign) per the post's grammar
+// [0-9]*(\.[0-9]*)?([Ee][+-]?[0-9]{1,3})?, <= 19 total digits.
+// Returns false on malformed/out-of-scope input.
+constexpr bool ParseText(const char* s, size_t len, double& out)
+{
+    constexpr int kMaxDigits = 19;
+    auto isDigit = [](char c) { return uint8_t(c - '0') <= 9; };
+
+    uint64_t d = 0;
+    int frac = 0;
+    int sig = 0;         // significant digits consumed (post-leading-zeros)
+    bool seen = false;   // any digit seen at all (incl. leading zeros)
+    size_t i = 0;
+
+    // Integer part: skip leading zeros, then accumulate.
+    while (i < len && s[i] == '0') {
+        i++;
+        seen = true;
+    }
+    for (; i < len && isDigit(s[i]); i++, sig++) {
+        d = d * 10 + uint64_t(s[i] - '0');
+    }
+    if (sig > kMaxDigits) {
+        return false;    // too many digits
+    }
+    if (i < len && s[i] == '.') {
+        i++;
+        // Fractional leading zeros are scale, not significance, while d == 0.
+        if (d == 0) {
+            while (i < len && s[i] == '0') {
+                i++;
+                frac++;
+                seen = true;
+            }
+        }
+        for (; i < len && isDigit(s[i]); i++, sig++, frac++) {
+            d = d * 10 + uint64_t(s[i] - '0');
+            seen = true;
+        }
+        if (sig > kMaxDigits) {
+            return false;    // too many digits
+        }
+    }
+    if (!seen && sig == 0) {
+        return false;    // no digits
+    }
+
+    int p = 0;
+    if (i < len && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        int sign = +1;
+        if (i < len) {
+            if (s[i] == '-') {
+                sign = -1;
+                i++;
+            } else if (s[i] == '+') {
+                i++;
+            }
+        }
+        if (i >= len || len - i > 3) {
+            return false;    // missing or too large exponent
+        }
+        for (; i < len && isDigit(s[i]); i++) {
+            p = p * 10 + (s[i] - '0');
+        }
+        p *= sign;
+    }
+    if (i != len) {
+        return false;    // junk on end
+    }
+    p -= frac;
+    if (d == 0) {
+        out = 0.0;
+        return true;
+    }
+    if (p < kPow10Min) {
+        out = 0.0;    // underflows to zero even after 19-digit slop
+        return true;
+    }
+    if (p > 309) {
+        out = __builtin_huge_val();    // d >= 1, so value >= 10^310 > DBL_MAX
+        return true;
+    }
+    out = Parse(d, p);
+    return true;
+}
+
+}    // namespace fpfmt

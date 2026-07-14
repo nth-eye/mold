@@ -48,6 +48,16 @@ add_executable(dtoa_test  test.cpp  ${DTOA_SOURCES})
 target_include_directories(dtoa_test PRIVATE ${DTOA_INCLUDES})
 target_compile_definitions(dtoa_test PRIVATE ${DTOA_DEFS})
 
+# Parse-side shootout: strtod vs eisel-lemire (mold vendored fast_float) vs
+# fpfmt. Needs the mold include tree for the vendored fast_float, and xjb's
+# ftoa.cpp to stringify the dataset in shortest JSON form.
+add_executable(parse_bench parse_bench.cpp third_party/xjb/ftoa.cpp)
+target_include_directories(parse_bench PRIVATE
+    ${DTOA_INCLUDES}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+)
+target_compile_definitions(parse_bench PRIVATE ${DTOA_DEFS})
+
 # Constexpr probe: builds an executable whose static initialisers force
 # compile-time evaluation of each implementation. If a header/.cpp pair is
 # not constexpr-compatible, the build fails — that's the test result.

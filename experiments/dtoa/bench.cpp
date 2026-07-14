@@ -26,6 +26,7 @@
 #include "third_party/schubfach_mini/schubfach.h"
 #include "third_party/xjb/ftoa.h"
 #include "third_party/xjb_constexpr/xjb64_comp.h"
+#include "third_party/fpfmt/fpfmt.h"
 
 // xjb compressed lives in a different namespace.
 namespace xjb_comp {
@@ -127,6 +128,11 @@ size_t write_schubfach_mini(double v, char* buf)
     return std::strlen(buf);
 }
 
+size_t write_fpfmt(double v, char* buf)
+{
+    return size_t(fpfmt::to_chars(v, buf));
+}
+
 struct impl_t {
     const char* name;
     write_fn fn;
@@ -139,6 +145,7 @@ const impl_t kImpls[] = {
     {"xjb64-compressed",  write_xjb_compressed},
     {"xjb64-constexpr",   write_xjb_constexpr},
     {"schubfach-mini",    write_schubfach_mini},
+    {"fpfmt",             write_fpfmt},
 };
 
 // ---------------------------------------------------------------------------
