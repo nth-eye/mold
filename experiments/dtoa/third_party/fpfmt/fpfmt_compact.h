@@ -9,13 +9,15 @@
 //     by exact continued-fraction worst-case analysis over all reachable
 //     scaled inputs (see results.md).
 //
-//  2. Fused Short: the three uscale calls share one 64x64->128 multiply.
-//     min/max = m -/+ 2^(z-1) (2^(z-2) skewed), so their 128-bit products
-//     are exact shift-adds of the center product: (m+/-d)*hi = m*hi +/- (hi<<log2 d).
-//     Bit-identical to the unfused algorithm by construction.
+//  2. Shared Short core: fpfmt::Short_impl is parameterized by its prescale
+//     lookup, so compact uses the exact same unfused shortest-decimal logic
+//     without copying it. The former shift-add fusion remains only as the
+//     full-table research ablation below: it was slower on OoO, and the
+//     corrected M33 probe showed its real pair shifts/carries outweigh the
+//     four saved limb multiplies in static code size.
 //
-// Everything else (unrounded algebra, Parse, digit formatting) is shared
-// with fpfmt.h. Same author attribution and scope notes apply.
+// Unrounded algebra, Parse, and digit formatting are shared with fpfmt.h.
+// Same author attribution and scope notes apply.
 
 #pragma once
 
@@ -45,26 +47,46 @@ using fpfmt::u128_lo;
 // Compact prescale: table lookup or runtime reconstruction.
 // ---------------------------------------------------------------------------
 
+// Exact floor(p/27) over the scaler table domain [-343,341]. Shifting the
+// domain positive turns signed division into one 32-bit multiply and shift.
+constexpr int floorDiv27(int p)
+{
+    return int((uint32_t(p + 351) * 607) >> 14) - 13;
+}
+
+constexpr bool floorDiv27Valid()
+{
+    for (int p = fpfmt::kPow10Min; p <= fpfmt::kPow10Max; ++p) {
+        int q = floorDiv27(p);
+        if (27 * q > p || p >= 27 * (q + 1)) return false;
+    }
+    return true;
+}
+static_assert(floorDiv27Valid());
+
 constexpr scaler_t prescale(int e, int p, int lp)
 {
     uint64_t hi, lo;
     if (-27 <= p && p <= 27) {
-        // Exact band: the only entries whose scaled results can be exact
-        // quarter-integers. One range check keeps real-world (small-|p|)
-        // traffic on a uniform, predictable path.
-        hi = kExact[p + 27].hi;
-        lo = kExact[p + 27].lo;
+        // Exact band: negative powers need both words; nonnegative powers
+        // are normalized 5^p with an exactly-zero low correction word.
+        if (p < 0) {
+            hi = kExactNeg[p + 27].hi;
+            lo = kExactNeg[p + 27].lo;
+        } else {
+            hi = kPow5Norm[p];
+            lo = 0;
+        }
     } else if (p == kExcKey[0] || p == kExcKey[1] || p == kExcKey[2] || p == kExcKey[3]) {
         int i = (p == kExcKey[0]) ? 0 : (p == kExcKey[1]) ? 1 : (p == kExcKey[2]) ? 2 : 3;
         hi = kExc[i].hi;
         lo = kExc[i].lo;
     } else {
         // p = 27j + k, k in [0, 26]; floor division for negative p.
-        int j = (p >= 0) ? p / 27 : -((-p + 26) / 27);
+        int j = floorDiv27(p);
         int k = p - 27 * j;
         const pm_pair_t b = kBase[(j < 0) ? j + 13 : j + 11];
-        uint64_t f5 = kPow5[k];
-        uint64_t F = f5 << std::countl_zero(f5);
+        uint64_t F = kPow5Norm[k];
 
         // 192-bit product base * F; keep top 128 with one-sided ceiling.
         u128 ph = u128_mul(b.hi, F);
@@ -117,7 +139,7 @@ constexpr unrounded uscale_from_A(u128 A, uint64_t x, scaler_t c)
 // ---------------------------------------------------------------------------
 
 template <scaler_t (*Prescale)(int, int, int)>
-constexpr decimal_t Short_impl(double f)
+constexpr decimal_t Short_fused_impl(double f)
 {
     constexpr int kShortMinExp = -1085;
 
@@ -158,12 +180,12 @@ constexpr decimal_t Short_impl(double f)
     return {d, -p};
 }
 
-// Compact table + fused kernel (the headline variant).
-constexpr decimal_t Short(double f) { return Short_impl<prescale>(f); }
+// Compact table + shared unfused core (the headline variant). The fused
+// implementation remains only for the full-table research ablation below.
+constexpr decimal_t Short(double f) { return fpfmt::Short_impl<prescale>(f); }
 
-// Ablation: full 10.9 KB table + fused kernel (isolates fusion from
-// reconstruction cost).
-constexpr decimal_t Short_fulltab(double f) { return Short_impl<fpfmt::prescale>(f); }
+// Ablation: full 10.9 KB table + fused kernel.
+constexpr decimal_t Short_fulltab(double f) { return Short_fused_impl<fpfmt::prescale>(f); }
 
 constexpr int to_chars_fulltab_fused(double v, char* buf)
 {

@@ -168,7 +168,8 @@ constexpr decimal_t trimZeros(uint64_t x, int p)
 // Caller guarantees f is finite, positive, non-zero.
 // ---------------------------------------------------------------------------
 
-constexpr decimal_t Short(double f)
+template <scaler_t (*Prescale)(int, int, int)>
+constexpr decimal_t Short_impl(double f)
 {
     constexpr int kShortMinExp = -1085;
 
@@ -190,7 +191,7 @@ constexpr decimal_t Short(double f)
     uint64_t max = m + (uint64_t(1) << (z - 1));    // max = m + 1/2 * 2^(e+z)
     unrounded odd = (m >> z) & 1;
 
-    const scaler_t pre = prescale(e, p, log2Pow10(p));
+    const scaler_t pre = Prescale(e, p, log2Pow10(p));
     uint64_t dmin = u_ceil(uscale(min, pre) + odd);     // nudge(+odd).ceil()
     uint64_t dmax = u_floor(uscale(max, pre) - odd);    // nudge(-odd).floor()
 
@@ -203,6 +204,8 @@ constexpr decimal_t Short(double f)
     }
     return {d, -p};
 }
+
+constexpr decimal_t Short(double f) { return Short_impl<prescale>(f); }
 
 // ---------------------------------------------------------------------------
 // Parse: round d * 10^p to nearest float64. d <= 19 digits,
@@ -275,6 +278,17 @@ constexpr void write8(char* a, uint32_t x)
     a[6] = kI2a[l0];     a[7] = kI2a[l0 + 1];
 }
 
+// write6 emits exactly 6 decimal digits of x (x < 10^6). Sensor/config
+// values fit this tier; compared with write8 it removes one div/mod pair.
+constexpr void write6(char* a, uint32_t x)
+{
+    uint32_t hi = (x / 10000) * 2, lo = x % 10000;
+    uint32_t l1 = (lo / 100) * 2, l0 = (lo % 100) * 2;
+    a[0] = kI2a[hi];     a[1] = kI2a[hi + 1];
+    a[2] = kI2a[l1];     a[3] = kI2a[l1 + 1];
+    a[4] = kI2a[l0];     a[5] = kI2a[l0 + 1];
+}
+
 // formatBase10_17 writes exactly 17 digits of u (u < 10^17) into a[0..17),
 // constant work, zero data-dependent branches. Callers needing fewer
 // significant digits left-justify u = d * 10^(17-nd); the trailing
@@ -292,13 +306,15 @@ constexpr void formatBase10_17(char* a, uint64_t u)
 // ("3.14159e+00"). Returns bytes written.
 constexpr int Fmt(char* s, uint64_t d, int p, int nd)
 {
-    // Work proportional to output length: shortest forms of real decimals
-    // (sensor/config/JSON values) have few significant digits, so the common
-    // path emits a single 8-digit block instead of the full 1+8+8. One branch,
-    // well-predicted per workload. Random doubles (nd ~16-17) take the else and
-    // pay exactly what the fixed-17 path did.
+    // Work proportional to output length. The <=6 tier matches mold's
+    // sensor/config values; 7-8 digits use one full block; random doubles
+    // (16-17 digits) retain the same single outer branch and fixed-17 path.
     if (nd <= 8) {
-        write8(s + 1, uint32_t(d) * uint32_t(kPow10U64[8 - nd]));
+        if (nd <= 6) {
+            write6(s + 1, uint32_t(d) * uint32_t(kPow10U64[6 - nd]));
+        } else {
+            write8(s + 1, uint32_t(d) * uint32_t(kPow10U64[8 - nd]));
+        }
     } else {
         formatBase10_17(s + 1, d * kPow10U64[17 - nd]);
     }

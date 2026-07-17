@@ -42,10 +42,10 @@ constexpr u128 u128_mul(uint64_t a, uint64_t b)
     uint64_t mid = (ll >> 32) + (uint32_t)lh + (uint32_t)hl;
     return { hh + (lh >> 32) + (hl >> 32) + (mid >> 32), (mid << 32) | (uint32_t)ll };
 }
-// v << s into 128 bits, s in [0, 63].
+// v << s into 128 bits. Compact Short's two call sites prove s in [9,62].
 constexpr u128 u128_shl64(uint64_t v, unsigned s)
 {
-    return s == 0 ? u128{ 0, v } : u128{ v >> (64 - s), v << s };
+    return { v >> (64 - s), v << s };
 }
 constexpr u128 u128_add(u128 a, u128 b)
 {

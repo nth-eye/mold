@@ -1,17 +1,13 @@
 // Correctness test suite for the vendored dtoa implementations.
 //
-// Five layers of verification, increasingly thorough. All tests use the
-// same five wrappers as `bench.cpp` so results are directly comparable.
+// Four layers of verification:
 //
 //   1. Round-trip: every output, parsed via std::strtod, must equal the source
 //      bit-for-bit. Tests 10 M random doubles + comprehensive edge cases.
-//   2. Shortness: the last digit of every output, dropped, must NOT round-trip
-//      to the source. Proves the output is genuinely the shortest.
-//   3. Cross-check vs std::to_chars (which ships Ryu in libc++/libstdc++).
-//      Identical digits required (modulo exponent-notation differences).
-//   4. Specific historic-bug inputs: values that have broken Grisu, Ryu, or
-//      other dtoa families in the past.
-//   5. Exhaustive float (float APIs only). Disabled by default because it
+//   2. Cross-implementation agreement on the represented double.
+//   3. Exact output equality among fpfmt full, compact, and fused-ablation
+//      paths. Compact table reconstruction must be unobservable to callers.
+//   4. Exhaustive float (float APIs only). Disabled by default because it
 //      takes ~30 s per implementation; enable with --exhaustive-float.
 
 #include <algorithm>
@@ -33,6 +29,8 @@
 #include "third_party/schubfach_mini/schubfach.h"
 #include "third_party/xjb/ftoa.h"
 #include "third_party/xjb_constexpr/xjb64_comp.h"
+#include "third_party/fpfmt/fpfmt.h"
+#include "third_party/fpfmt/fpfmt_compact.h"
 
 namespace xjb_comp {
 char* xjb64_comp(double v, char* buf);
@@ -62,6 +60,9 @@ size_t d_xjb_full(double v, char* buf)         { return size_t(xjb_ftoa(v, buf) 
 size_t d_xjb_compressed(double v, char* buf)   { return size_t(xjb_comp::xjb64_comp(v, buf) - buf); }
 size_t d_xjb_constexpr(double v, char* buf)    { return size_t(xjb_cx_comp::xjb64_comp(v, buf) - buf); }
 size_t d_schubfach_mini(double v, char* buf)   { schubfach::dtoa(v, buf); return std::strlen(buf); }
+size_t d_fpfmt_full(double v, char* buf)       { return size_t(fpfmt::to_chars(v, buf)); }
+size_t d_fpfmt_compact(double v, char* buf)    { return size_t(fpfmt_compact::to_chars(v, buf)); }
+size_t d_fpfmt_fused(double v, char* buf)      { return size_t(fpfmt_compact::to_chars_fulltab_fused(v, buf)); }
 
 size_t f_dragonbox_full(float v, char* buf)
 {
@@ -88,6 +89,9 @@ const dimpl_t kDouble[] = {
     {"xjb64-compressed",  d_xjb_compressed},
     {"xjb64-constexpr",   d_xjb_constexpr},
     {"schubfach-mini",    d_schubfach_mini},
+    {"fpfmt",             d_fpfmt_full},
+    {"fpfmt-compact",     d_fpfmt_compact},
+    {"fpfmt-fused",       d_fpfmt_fused},
 };
 const fimpl_t kFloat[] = {
     {"dragonbox-full",    f_dragonbox_full},
@@ -206,6 +210,36 @@ size_t check_cross_agreement(const std::vector<double>& data, std::string& first
         }
     }
     return disagreements;
+}
+
+// ---------------------------------------------------------------------------
+// Test 3: compact reconstruction and fused ablation are byte-transparent
+// ---------------------------------------------------------------------------
+
+size_t check_fpfmt_equivalence(const std::vector<double>& data, std::string& first_diff)
+{
+    char full[64], compact[64], fused[64];
+    size_t failures = 0;
+    for (double v : data) {
+        size_t nf = d_fpfmt_full(v, full);
+        size_t nc = d_fpfmt_compact(v, compact);
+        size_t na = d_fpfmt_fused(v, fused);
+        if (nf == nc && nf == na &&
+            std::memcmp(full, compact, nf) == 0 &&
+            std::memcmp(full, fused, nf) == 0) {
+            continue;
+        }
+        ++failures;
+        if (first_diff.empty()) {
+            char src[64];
+            std::snprintf(src, sizeof(src), "%.17g", v);
+            first_diff = std::string("input=") + src
+                + " full=\"" + std::string(full, nf) + "\""
+                + " compact=\"" + std::string(compact, nc) + "\""
+                + " fused=\"" + std::string(fused, na) + "\"";
+        }
+    }
+    return failures;
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +441,17 @@ int main(int argc, char** argv)
         std::printf("| Disagreements | First mismatch |\n");
         std::printf("|--------------:|----------------|\n");
         std::printf("| %13zu | %s |\n", disagreements, first.empty() ? "—" : first.c_str());
+    }
+
+    // ---- Test 3: compact/fused output must equal full fpfmt byte-for-byte ----
+    std::printf("\n## 3. fpfmt output equivalence (full / compact / fused)\n\n");
+    {
+        std::string first;
+        size_t failures = check_fpfmt_equivalence(ddata, first);
+        if (failures) all_ok = false;
+        std::printf("| Failures | First mismatch |\n");
+        std::printf("|---------:|----------------|\n");
+        std::printf("| %8zu | %s |\n", failures, first.empty() ? "—" : first.c_str());
     }
 
     // ---- Test 4: exhaustive float (opt-in) ----

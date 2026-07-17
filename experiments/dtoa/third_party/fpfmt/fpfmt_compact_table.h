@@ -1,9 +1,10 @@
 // Generated: compact power table for fpfmt unrounded scaling.
 // Layout (research: see results.md 'fpfmt-compact'):
-//   kExact[55]     exact ceil pm, p in [-27,27], uscale (hi,lo) form (880 B)
-//                  -- the only band where scaled results can be exact;
-//                     single range check keeps the hot path uniform.
-//   kPow5[28]      exact 5^k for runtime reconstruction          (224 B)
+//   kExactNeg[27]  exact ceil pm, p in [-27,-1], uscale pair form (432 B)
+//   kPow5Norm[28]  normalized 5^p for exact p in [0,27] and reconstruction
+//                  multipliers for k in [0,26]                     (224 B)
+//                  -- together these cover the only band where scaled
+//                     results can be exact quarter-integers
 //   kBase[24]      exact ceil pm at p=27j, j in [-13,-2] u [1,12], plain 128-bit (384 B)
 //   kExc[4]        margin-exception entries p in {-184,198,199,205} (72 B)
 // Entries outside these sets are reconstructed at runtime as
@@ -16,8 +17,8 @@ namespace fpfmt_compact {
 
 struct pm_pair_t { uint64_t hi, lo; };
 
-// p in [-27, 27]: exact ceilings in uscale (hi*2^64 - lo) form; index = p + 27
-inline constexpr pm_pair_t kExact[55] = {
+// p in [-27,-1]: exact ceilings in uscale (hi*2^64 - lo) form.
+inline constexpr pm_pair_t kExactNeg[27] = {
     {0x9e74d1b791e07e49, 0x88a15d9b30aacb82}, // 1e-27
     {0xc612062576589ddb, 0x6ac9b501fcd57e62}, // 1e-26
     {0xf79687aed3eec552, 0xc57c22427c0addfb}, // 1e-25
@@ -45,44 +46,25 @@ inline constexpr pm_pair_t kExact[55] = {
     {0x83126e978d4fdf3c, 0x9ba5e353f7ced916}, // 1e-3
     {0xa3d70a3d70a3d70b, 0xc28f5c28f5c28f5c}, // 1e-2
     {0xcccccccccccccccd, 0x3333333333333333}, // 1e-1
-    {0x8000000000000000, 0x0000000000000000}, // 1e0
-    {0xa000000000000000, 0x0000000000000000}, // 1e1
-    {0xc800000000000000, 0x0000000000000000}, // 1e2
-    {0xfa00000000000000, 0x0000000000000000}, // 1e3
-    {0x9c40000000000000, 0x0000000000000000}, // 1e4
-    {0xc350000000000000, 0x0000000000000000}, // 1e5
-    {0xf424000000000000, 0x0000000000000000}, // 1e6
-    {0x9896800000000000, 0x0000000000000000}, // 1e7
-    {0xbebc200000000000, 0x0000000000000000}, // 1e8
-    {0xee6b280000000000, 0x0000000000000000}, // 1e9
-    {0x9502f90000000000, 0x0000000000000000}, // 1e10
-    {0xba43b74000000000, 0x0000000000000000}, // 1e11
-    {0xe8d4a51000000000, 0x0000000000000000}, // 1e12
-    {0x9184e72a00000000, 0x0000000000000000}, // 1e13
-    {0xb5e620f480000000, 0x0000000000000000}, // 1e14
-    {0xe35fa931a0000000, 0x0000000000000000}, // 1e15
-    {0x8e1bc9bf04000000, 0x0000000000000000}, // 1e16
-    {0xb1a2bc2ec5000000, 0x0000000000000000}, // 1e17
-    {0xde0b6b3a76400000, 0x0000000000000000}, // 1e18
-    {0x8ac7230489e80000, 0x0000000000000000}, // 1e19
-    {0xad78ebc5ac620000, 0x0000000000000000}, // 1e20
-    {0xd8d726b7177a8000, 0x0000000000000000}, // 1e21
-    {0x878678326eac9000, 0x0000000000000000}, // 1e22
-    {0xa968163f0a57b400, 0x0000000000000000}, // 1e23
-    {0xd3c21bcecceda100, 0x0000000000000000}, // 1e24
-    {0x84595161401484a0, 0x0000000000000000}, // 1e25
-    {0xa56fa5b99019a5c8, 0x0000000000000000}, // 1e26
-    {0xcecb8f27f4200f3a, 0x0000000000000000}, // 1e27
 };
 
-inline constexpr uint64_t kPow5[28] = {
-    1ull, 5ull, 25ull, 125ull,
-    625ull, 3125ull, 15625ull, 78125ull,
-    390625ull, 1953125ull, 9765625ull, 48828125ull,
-    244140625ull, 1220703125ull, 6103515625ull, 30517578125ull,
-    152587890625ull, 762939453125ull, 3814697265625ull, 19073486328125ull,
-    95367431640625ull, 476837158203125ull, 2384185791015625ull, 11920928955078125ull,
-    59604644775390625ull, 298023223876953125ull, 1490116119384765625ull, 7450580596923828125ull,
+// 5^k left-normalized to [2^63, 2^64). Reconstruction only consumes this
+// form, so storing it directly removes a runtime countl_zero + 64-bit shift.
+inline constexpr uint64_t kPow5Norm[28] = {
+    0x8000000000000000ull, 0xa000000000000000ull,
+    0xc800000000000000ull, 0xfa00000000000000ull,
+    0x9c40000000000000ull, 0xc350000000000000ull,
+    0xf424000000000000ull, 0x9896800000000000ull,
+    0xbebc200000000000ull, 0xee6b280000000000ull,
+    0x9502f90000000000ull, 0xba43b74000000000ull,
+    0xe8d4a51000000000ull, 0x9184e72a00000000ull,
+    0xb5e620f480000000ull, 0xe35fa931a0000000ull,
+    0x8e1bc9bf04000000ull, 0xb1a2bc2ec5000000ull,
+    0xde0b6b3a76400000ull, 0x8ac7230489e80000ull,
+    0xad78ebc5ac620000ull, 0xd8d726b7177a8000ull,
+    0x878678326eac9000ull, 0xa968163f0a57b400ull,
+    0xd3c21bcecceda100ull, 0x84595161401484a0ull,
+    0xa56fa5b99019a5c8ull, 0xcecb8f27f4200f3aull,
 };
 
 // bases: plain 128-bit exact ceilings of 10^(27j); index j: [-13..-2] -> 0..11, [1..12] -> 12..23
@@ -121,5 +103,8 @@ inline constexpr pm_pair_t kExc[4] = {
     {0x85c7056562757457, 0x0978d2a9987bb1b6}, // 1e199
     {0xff290242c83396cf, 0x8198fb8e8a5ead8e}, // 1e205
 };
+
+static_assert(sizeof(kExactNeg) + sizeof(kPow5Norm) + sizeof(kBase) +
+              sizeof(kExcKey) + sizeof(kExc) == 1112);
 
 } // namespace fpfmt_compact
