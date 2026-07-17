@@ -10,7 +10,7 @@
 // standard library.
 //
 // Two static-codegen conclusions:
-//   - Fused Short halves the wide-multiply count (1 mul64 vs 2), i.e. about
+//   - Fused `shortest` halves the wide-multiply count (1 mul64 vs 2), i.e. about
 //     4 vs 8 UMULL-class instructions. The corrected model below also includes
 //     the real 128-bit offset shifts and add/sub carry propagation; counts are
 //     instruction proxies, not a claim about target cycles.
@@ -83,7 +83,7 @@ __attribute__((noinline)) u128 recon_branchless(u64 bhi, u64 blo, u64 F) {
     return { rhi, rlo };
 }
 
-// Short core multiply structure: same min/max products, formed either by two
+// `shortest` core multiply structure: same min/max products, formed either by two
 // full multiplies or by one center multiply plus exact 128-bit shift-adds.
 __attribute__((noinline)) u64 short_unfused(u64 m, u32 lo_sh, u32 hi_sh, u64 hi) {
     u128 amn = mul64(m - (u64(1) << lo_sh), hi);

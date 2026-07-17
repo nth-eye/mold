@@ -1,24 +1,26 @@
 // Generated: compact power table for fpfmt unrounded scaling.
 // Layout (research: see results.md 'fpfmt-compact'):
-//   kExactNeg[27]  exact ceil pm, p in [-27,-1], uscale pair form (432 B)
-//   kPow5Norm[28]  normalized 5^p for exact p in [0,27] and reconstruction
+//   k_exact_neg[27]  exact ceil pm, p in [-27,-1], uscale pair form (432 B)
+//   k_pow5_norm[28]  normalized 5^p for exact p in [0,27] and reconstruction
 //                  multipliers for k in [0,26]                     (224 B)
 //                  -- together these cover the only band where scaled
 //                     results can be exact quarter-integers
-//   kBase[24]      exact ceil pm at p=27j, j in [-13,-2] u [1,12], plain 128-bit (384 B)
-//   kExc[4]        margin-exception entries p in {-184,198,199,205} (72 B)
+//   k_base[24]      exact ceil pm at p=27j, j in [-13,-2] u [1,12], plain 128-bit (384 B)
+//   k_exc[4]        margin-exception entries p in {-184,198,199,205} (72 B)
 // Entries outside these sets are reconstructed at runtime as
 // ceil(base * lj(5^k) / 2^t): one-sided error < 2.52 ulp, admissible per
 // entry by exact continued-fraction worst-case margin analysis.
-#pragma once
-#include <cstdint>
+#ifndef FPFMT_COMPACT_TABLE_H
+#define FPFMT_COMPACT_TABLE_H
+
+#include "fpfmt_u128.h"
 
 namespace fpfmt_compact {
 
-struct pm_pair_t { uint64_t hi, lo; };
+using fpfmt::u64_pair_t;
 
 // p in [-27,-1]: exact ceilings in uscale (hi*2^64 - lo) form.
-inline constexpr pm_pair_t kExactNeg[27] = {
+inline constexpr u64_pair_t k_exact_neg[27] = {
     {0x9e74d1b791e07e49, 0x88a15d9b30aacb82}, // 1e-27
     {0xc612062576589ddb, 0x6ac9b501fcd57e62}, // 1e-26
     {0xf79687aed3eec552, 0xc57c22427c0addfb}, // 1e-25
@@ -50,7 +52,7 @@ inline constexpr pm_pair_t kExactNeg[27] = {
 
 // 5^k left-normalized to [2^63, 2^64). Reconstruction only consumes this
 // form, so storing it directly removes a runtime countl_zero + 64-bit shift.
-inline constexpr uint64_t kPow5Norm[28] = {
+inline constexpr uint64_t k_pow5_norm[28] = {
     0x8000000000000000ull, 0xa000000000000000ull,
     0xc800000000000000ull, 0xfa00000000000000ull,
     0x9c40000000000000ull, 0xc350000000000000ull,
@@ -68,7 +70,7 @@ inline constexpr uint64_t kPow5Norm[28] = {
 };
 
 // bases: plain 128-bit exact ceilings of 10^(27j); index j: [-13..-2] -> 0..11, [1..12] -> 12..23
-inline constexpr pm_pair_t kBase[24] = {
+inline constexpr u64_pair_t k_base[24] = {
     {0x8049a4ac0c5811ae, 0x205b896d777d6279}, // 1e-351
     {0xcf42894a5dce35ea, 0x52064cac828675ba}, // 1e-324
     {0xa76c582338ed2621, 0xaf2af2b80af6f24f}, // 1e-297
@@ -96,15 +98,20 @@ inline constexpr pm_pair_t kBase[24] = {
 };
 
 // margin exceptions (insufficient decoupled headroom): exact, uscale form
-inline constexpr int16_t kExcKey[4] = {-184, 198, 199, 205};
-inline constexpr pm_pair_t kExc[4] = {
+inline constexpr int16_t k_exc_key[4] = {
+    -184, 198, 199, 205
+};
+
+inline constexpr u64_pair_t k_exc[4] = {
     {0xd98ddaee19068c77, 0xc45229db2264f6a8}, // 1e-184
     {0xd60b3bd56a5586f2, 0x758e1ddc272c4f8b}, // 1e198
     {0x85c7056562757457, 0x0978d2a9987bb1b6}, // 1e199
     {0xff290242c83396cf, 0x8198fb8e8a5ead8e}, // 1e205
 };
 
-static_assert(sizeof(kExactNeg) + sizeof(kPow5Norm) + sizeof(kBase) +
-              sizeof(kExcKey) + sizeof(kExc) == 1112);
+static_assert(sizeof(k_exact_neg) + sizeof(k_pow5_norm) + sizeof(k_base) +
+    sizeof(k_exc_key) + sizeof(k_exc) == 1112);
 
-} // namespace fpfmt_compact
+}
+
+#endif

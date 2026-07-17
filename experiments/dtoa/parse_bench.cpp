@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "mold/conv/eisel_lemire/fast_float.hpp"
-#include "third_party/fpfmt/fpfmt.h"
+#include "third_party/fpfmt/fpfmt_fast.h"
 #include "third_party/fpfmt/fpfmt_compact.h"
 #include "third_party/xjb/ftoa.h"
 
@@ -82,7 +82,7 @@ struct input_t {
 };
 
 // Parsers. Each returns the parsed value; sign is handled by the wrapper for
-// fpfmt (ParseText follows the post and takes the unsigned payload).
+// fpfmt (parse_text follows the post and takes the unsigned payload).
 
 using parse_fn = double (*)(const input_t&);
 
@@ -109,7 +109,7 @@ double parse_fpfmt(const input_t& in)
         len--;
     }
     double v = 0;
-    if (!fpfmt::ParseText(s, len, v)) {
+    if (!fpfmt_fast::parse_text(s, len, v)) {
         return std::nan("");
     }
     return neg ? -v : v;
@@ -125,7 +125,7 @@ double parse_fpfmt_compact(const input_t& in)
         len--;
     }
     double v = 0;
-    if (!fpfmt_compact::ParseText(s, len, v)) {
+    if (!fpfmt_compact::parse_text(s, len, v)) {
         return std::nan("");
     }
     return neg ? -v : v;

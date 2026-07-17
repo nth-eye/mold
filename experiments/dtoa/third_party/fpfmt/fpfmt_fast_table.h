@@ -1,20 +1,19 @@
-// Generated: 128-bit ceilings of powers of ten for fpfmt uscale.
+// Generated: 128-bit ceilings of powers of ten for fpfmt-fast uscale.
 // pm = ceil(10^p / 2^pe), pe = floor(log2 10^p) - 127, pm in [2^127, 2^128).
 // Stored as hi*2^64 - lo (hi = ceil(pm / 2^64), lo = hi*2^64 - pm) per
 // research.swtch.com/fp "Omit Needless Multiplications".
 // Entries for p in [-343, 341]. Generator: exact big-int math (Python),
 // cross-validated against CPython dtoa on ~860k differential conversions.
-#pragma once
-#include <cstdint>
+#ifndef FPFMT_FAST_TABLE_H
+#define FPFMT_FAST_TABLE_H
 
-namespace fpfmt {
+#include "fpfmt_u128.h"
 
-inline constexpr int kPow10Min = -343;
-inline constexpr int kPow10Max = 341;
+namespace fpfmt_fast {
 
-struct pm_hi_lo_t { uint64_t hi, lo; };
+using fpfmt::u64_pair_t;
 
-inline constexpr pm_hi_lo_t kPow10Tab[685] = {
+inline constexpr u64_pair_t k_pow10_tab[685] = {
     {0xbf29dcaba82fdeaf, 0x8bcd1178c77f03cc}, // 1e-343
     {0xeef453d6923bd65b, 0xeec055d6f95ec4c0}, // 1e-342
     {0x9558b4661b6565f9, 0xb53835a65bdb3af8}, // 1e-341
@@ -702,4 +701,6 @@ inline constexpr pm_hi_lo_t kPow10Tab[685] = {
     {0xdb68c2ca82ed2a06, 0x598c67246097df1e}, // 1e341
 };
 
-} // namespace fpfmt
+}
+
+#endif

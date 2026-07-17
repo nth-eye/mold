@@ -26,7 +26,7 @@
 #include "third_party/schubfach_mini/schubfach.h"
 #include "third_party/xjb/ftoa.h"
 #include "third_party/xjb_constexpr/xjb64_comp.h"
-#include "third_party/fpfmt/fpfmt.h"
+#include "third_party/fpfmt/fpfmt_fast.h"
 #include "third_party/fpfmt/fpfmt_compact.h"
 
 // xjb compressed lives in a different namespace.
@@ -158,7 +158,7 @@ size_t write_schubfach_mini(double v, char* buf)
 
 size_t write_fpfmt(double v, char* buf)
 {
-    return size_t(fpfmt::to_chars(v, buf));
+    return size_t(fpfmt_fast::to_chars(v, buf));
 }
 
 size_t write_fpfmt_compact(double v, char* buf)
@@ -168,14 +168,14 @@ size_t write_fpfmt_compact(double v, char* buf)
 
 size_t write_fpfmt_fused(double v, char* buf)
 {
-    return size_t(fpfmt_compact::to_chars_fulltab_fused(v, buf));
+    return size_t(fpfmt_fast::to_chars_fused(v, buf));
 }
 
 // Core-only ablations: conversion without digit formatting. Not
 // round-trip-verifiable (raw integers in the buffer), flagged no_verify.
 size_t core_fpfmt(double v, char* buf)
 {
-    auto [d, p] = fpfmt::Short(v);
+    auto [d, p] = fpfmt_fast::shortest(v);
     std::memcpy(buf, &d, 8);
     std::memcpy(buf + 8, &p, 4);
     return 12;
@@ -183,7 +183,7 @@ size_t core_fpfmt(double v, char* buf)
 
 size_t core_fpfmt_compact(double v, char* buf)
 {
-    auto [d, p] = fpfmt_compact::Short(v);
+    auto [d, p] = fpfmt_compact::shortest(v);
     std::memcpy(buf, &d, 8);
     std::memcpy(buf + 8, &p, 4);
     return 12;

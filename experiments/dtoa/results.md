@@ -526,7 +526,7 @@ shortest printing, where Schubfach-lineage slack makes compression easy)?
    trailing-zero bits of print mantissas). Outside the band, sticky ≡ 1
    and only a one-sided error margin is needed.
 2. __Margins scale with 2^(s+tz).__ Enumerating every caller
-   (FixedWidth n ≤ 18, Short incl. skewed/subnormal, Parse d ≤ 19
+   (FixedWidth n ≤ 18, `shortest` incl. skewed/subnormal, `parse` d ≤ 19
    digits) gives per-entry reachability classes (p, s, tz) where tz =
    guaranteed trailing zeros of x. Worst class anywhere: s + tz = 8.
 3. __Per-entry worst case, exactly.__ For each of 1,737 Pareto-minimal
@@ -541,7 +541,7 @@ shortest printing, where Schubfach-lineage slack makes compression easy)?
    one-sidedness the carry-blocking argument needs.
 5. __Four exceptions.__ p ∈ {198, 199, 205, −184} lack decoupled
    headroom and are stored exactly (72 B). Notably κ(199) = 0.77: even
-   the *full* table has < 1 ulp of decoupled margin there (Parse b=64
+   the *full* table has < 1 ulp of decoupled margin there (`parse` b=64
    class) — it is correct only through coupled analysis. Worst-case
    inputs derived from the ladder pass for both tables, but exceptions
    cost nothing and keep the proof decoupled.
@@ -550,21 +550,21 @@ shortest printing, where Schubfach-lineage slack makes compression easy)?
 
 | Piece | Size | Role |
 |---|---:|---|
-| `kExact[55]` | 880 B | p ∈ [−27,27] exact (the only exactness-capable band; single range check = predictable hot path for real JSON traffic) |
-| `kPow5[28]` | 224 B | reconstruction multipliers |
-| `kBase[24]` | 384 B | every 27th power, exact 128-bit ceilings |
-| `kExc[4]` + keys | 72 B | margin exceptions |
+| `k_exact[55]` | 880 B | p ∈ [−27,27] exact (the only exactness-capable band; single range check = predictable hot path for real JSON traffic) |
+| `k_pow5[28]` | 224 B | reconstruction multipliers |
+| `k_base[24]` | 384 B | every 27th power, exact 128-bit ceilings |
+| `k_exc[4]` + keys | 72 B | margin exceptions |
 
 ### Verification
 
 - Python model: reconstructed lookup ≡ layout for all 685 entries;
   per-entry adversarial worst-x (both grid sides, from the CF ladder):
-  0 failures; full differential suites vs CPython (Short 172k incl. all
-  2^k and subnormals, Parse 150k + underflow band, FixedWidth 60k,
+  0 failures; full differential suites vs CPython (`shortest` 172k incl. all
+  2^k and subnormals, `parse` 150k + underflow band, FixedWidth 60k,
   round-trip 50k): 0 mismatches.
-- Fused Short ≡ unfused Short on 232k values: bit-identical.
+- Fused `shortest` ≡ unfused `shortest` on 232k values: bit-identical.
 - C++ harness: 1M-value print round-trip 0 failures; both parse sets 0.
-- Bonus: the reachability enumeration exposed a port bug in fpfmt.h
+- Bonus: the reachability enumeration exposed a port bug in fpfmt_fast.h
   (shift ≥ 64 for extreme-underflow parses like `1e-343`; Go semantics
   return 0, the `s & 63` mask did not) — fixed and regression-tested.
 
@@ -580,7 +580,7 @@ shortest printing, where Schubfach-lineage slack makes compression easy)?
 
 - __Compression cost__: ≈ +3–4 ns on uniform exponents, ≈ +2 ns on
   typical traffic (exact band needs no reconstruction).
-- __Fusion finding (negative result worth having)__: replacing Short's
+- __Fusion finding (negative result worth having)__: replacing `shortest`'s
   2–3 independent wide multiplies with 1 multiply + shift-adds is ~1.3 ns
   *slower* on the M4 — the multiplies were independent and executed in
   parallel; fusion trades throughput work for a serial dependency chain.
@@ -618,7 +618,7 @@ to localize the cost before touching anything. M4 Pro, clang 21.
 
 | Stage | ns (uniform) |
 |---|---:|
-| fpfmt `Short` core only | 10.2 |
+| fpfmt `shortest` core only | 10.2 |
 | dragonbox `to_decimal` core only | 8.3 |
 | fpfmt formatting layer (`to_chars − core`) | ~9.7 |
 | xjb64-full *entire* pipeline | 7.1 |
@@ -629,7 +629,7 @@ target.
 
 ### What moved (kept)
 
-1. __Fixed-work formatter__ (`formatBase10_17`, shared by all three
+1. __Fixed-work formatter__ (`format_base10_17`, shared by all three
    variants). The old emitter walked a `while nd>=8 / if>=4 / if>=2`
    ladder — data-dependent branches on random digit counts. Replaced
    with constant work: left-justify `u = d·10^(17−nd)` (exact, <2^57)
@@ -654,7 +654,7 @@ Result (median ns):
 | fpfmt-compact (before) | 26.5 | 22.3 |
 | __fpfmt-compact (after)__ | __25.5__ | __20.9__ |
 
-Parse is untouched by these (formatter-only) and stays at
+`parse` is untouched by these (formatter-only) and stays at
 eisel-lemire parity (17.4 / 22.8 ns).
 
 ### What didn't move (negative results, kept for the record)
@@ -676,7 +676,7 @@ eisel-lemire parity (17.4 / 22.8 ns).
 ### The wall (honest)
 
 xjb's 2.7× on print is __architectural, not ISA__:
-- __One multiply, not two.__ fpfmt's `Short` scales `min` and `max`
+- __One multiply, not two.__ fpfmt's `shortest` scales `min` and `max`
   (two independent `uscale`) then reconciles; xjb/Schubfach scale once
   and derive digits by comparison. Fusing fpfmt's two into one was
   measured *slower* on OoO (dependency chain vs parallel multiplies).
@@ -726,10 +726,10 @@ stand-in layer.
 |---|---:|---:|
 | recon (constant-shift, shipped) | 8 | 1 |
 | recon (variable-shift "branchless") | 8 | 7 |
-| Short core unfused (2 uscale) | 8 | 0 |
-| Short core fused (1 mul + shift-adds) | 4 | 4 |
+| `shortest` core unfused (2 uscale) | 8 | 0 |
+| `shortest` core fused (1 mul + shift-adds) | 4 | 4 |
 
-- __Fused Short halves the multiply count (4 vs 8).__ On the OoO M4 the
+- __Fused `shortest` halves the multiply count (4 vs 8).__ On the OoO M4 the
   two unfused multiplies were independent and ran in parallel, so fusion
   was neutral/slightly negative; on M33, where each 64x64 is ~4
   UMULL-class ops and there is no OoO overlap, halving the wide-multiply
@@ -749,7 +749,7 @@ honest way to close this, and is the remaining open item.
 ## Addendum: length-adaptive formatting — the win the benchmarks were hiding
 
 "Is there nothing left?" There was, and the uniform/typical benchmarks
-were the wrong yardstick. `Short` returns the shortest digit string with
+were the wrong yardstick. `shortest` returns the shortest digit string with
 trailing zeros trimmed, so real decimals — sensor readings, config,
 JSON (`23.5`, `1013.25`, `0.042`) — have few significant digits
 (nd = 2..6). The fixed-17 formatter padded and emitted all 17 anyway.
@@ -792,7 +792,7 @@ M-profile) is resolved with a tiny dual-path shim,
 - an explicit `{hi,lo}` struct with schoolbook arithmetic otherwise
   (Cortex-M33), reachable anywhere via `-DFPFMT_NO_INT128`.
 
-The kernels (`uscale`, compact `prescale`/`uscale_from_A`/`Short`) were
+The kernels (`uscale`, compact `prescale`/`uscale_from_product`/`shortest`) were
 rewritten to route their nine 128-bit operations through the shim
 (`u128_mul`, `u128_add/sub/add64/or64/shl1/shl64`, `u128_hi/lo`). Same
 source both ways.
@@ -828,14 +828,14 @@ inequality changed.
 ### Retained
 
 1. __Store normalized powers of five.__ Reconstruction consumed
-   `5^k << countl_zero(5^k)` but stored raw `5^k`. `kPow5Norm` stores the
+   `5^k << countl_zero(5^k)` but stored raw `5^k`. `k_pow5_norm` stores the
    consumed value directly: same 224 B, one fewer CLZ and 64-bit variable
    shift on every reconstructed lookup. This matters more on 32-bit M33
    than ARM64.
 2. __Deduplicate the nonnegative exact band.__ For every `p in [0,27]`,
-   the exact scaler is `{kPow5Norm[p], 0}`. Those 28 pairs duplicated the
-   normalized table. `kExactNeg[27]` now stores only `p in [-27,-1]`;
-   nonnegative exact lookups reuse `kPow5Norm`. The power table is now
+   the exact scaler is `{k_pow5_norm[p], 0}`. Those 28 pairs duplicated the
+   normalized table. `k_exact_neg[27]` now stores only `p in [-27,-1]`;
+   nonnegative exact lookups reuse `k_pow5_norm`. The power table is now
    __1,112 B instead of 1,560 B__ (-448 B, -28.7%), enforced by a
    `static_assert`. This also removes the second table load on the common
    positive-exact path. Immediate typical-path A/B: compact print
@@ -854,7 +854,7 @@ inequality changed.
    `write8`, and 16-17-digit inputs retain the same outer branch and
    fixed-17 path. Immediate A/B with Dragonbox stable: fpfmt
    15.86 -> 15.39 ns and compact 18.51 -> 17.91 ns on `DTOA_SHORT`.
-5. __Remove an unreachable portable-u128 branch.__ Compact Short's only
+5. __Remove an unreachable portable-u128 branch.__ Compact `shortest`'s only
    `u128_shl64` calls have shifts in `[9,62]`; the `s==0` arm was dead.
    The M33 lowering drops the compare/branch and zero-case moves. Native
    `unsigned __int128` code is unchanged.
@@ -867,7 +867,7 @@ typical/short paths.
 
 ### Rejected after measurement
 
-- __Carry digit count out of Short__: the extra trim bookkeeping moved work
+- __Carry digit count out of `shortest`__: the extra trim bookkeeping moved work
   onto the critical path; short-decimal fpfmt regressed 16.9 -> 18.3 ns and
   compact 19.1 -> 21.6 ns. Fully reverted.
 - __Dedicated high-half portable multiply__: clang emitted byte-equivalent
@@ -885,9 +885,9 @@ typical/short paths.
   5,026,307 finite float64 bit patterns (random plus every exponent with
   boundary significands), exact full/compact output agreement, and
   bit-identical `strtod` round-trip: __0 failures__.
-- Each path also checked 3,000,000 random `(19-digit d, p)` Parse cases over
+- Each path also checked 3,000,000 random `(19-digit d, p)` `parse` cases over
   all 685 table exponents against full-table fpfmt: __0 mismatches__.
-- `Fmt` was compared byte-for-byte with an independent reference for every
+- `fmt` was compared byte-for-byte with an independent reference for every
   integer `d in [1,999999]`: __999,999/999,999 exact__.
 - The normal benchmark and parse benchmark still report zero failures.
 
@@ -898,26 +898,26 @@ bins) should accompany it. The other large print gap remains Schubfach/xjb's
 single-scaled-value, in-core digit generation; transplanting that is still
 an algorithm replacement, not a compact fpfmt cleanup.
 
-### Correction: fused Short is not the M33 default
+### Correction: fused `shortest` is not the M33 default
 
 The earlier M33 probe modeled fused min/max products using only a shifted
 high word. The real operation shifts a 64-bit scaler into a `{hi,lo}` pair,
 then performs 128-bit add/sub with carry/borrow. After correcting the probe:
 
-| Short kernel | Thumb instructions | limb multiplies | conditional / IT |
+| `shortest` kernel | Thumb instructions | limb multiplies | conditional / IT |
 |---|---:|---:|---:|
 | unfused (two full products) | 49 | 8 | 3 |
 | fused (one product + two pair shifts) | 76 | 4 | 9 |
 
 This reverses the previous M33 recommendation: fewer multiplies do not make
 the longer shift/carry dependency chain cheaper. M4 had already measured
-fusion slower. `fpfmt::Short` is now a prescale-parameterized template and
+fusion slower. `fpfmt::shortest_impl` is a prescale-parameterized template and
 compact calls that same unfused core, avoiding both fusion and a copied
 algorithm. The fused implementation remains only behind the existing
 full-table ablation.
 
 Adjacent/relative benchmarks avoid the machine-frequency drift during this
-long run. Switching only compact's Short core narrowed its overhead versus
+long run. Switching only compact's `shortest` core narrowed its overhead versus
 full fpfmt by roughly __1.0-1.3 ns__ on uniform/typical core measurements;
 on short decimals the compact core gap fell from about __1.8 ns to 0.6 ns__.
 The persisted `dtoa_test` now covers all three fpfmt print paths across

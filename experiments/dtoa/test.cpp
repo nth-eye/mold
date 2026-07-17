@@ -29,7 +29,7 @@
 #include "third_party/schubfach_mini/schubfach.h"
 #include "third_party/xjb/ftoa.h"
 #include "third_party/xjb_constexpr/xjb64_comp.h"
-#include "third_party/fpfmt/fpfmt.h"
+#include "third_party/fpfmt/fpfmt_fast.h"
 #include "third_party/fpfmt/fpfmt_compact.h"
 
 namespace xjb_comp {
@@ -60,9 +60,9 @@ size_t d_xjb_full(double v, char* buf)         { return size_t(xjb_ftoa(v, buf) 
 size_t d_xjb_compressed(double v, char* buf)   { return size_t(xjb_comp::xjb64_comp(v, buf) - buf); }
 size_t d_xjb_constexpr(double v, char* buf)    { return size_t(xjb_cx_comp::xjb64_comp(v, buf) - buf); }
 size_t d_schubfach_mini(double v, char* buf)   { schubfach::dtoa(v, buf); return std::strlen(buf); }
-size_t d_fpfmt_full(double v, char* buf)       { return size_t(fpfmt::to_chars(v, buf)); }
+size_t d_fpfmt_full(double v, char* buf)       { return size_t(fpfmt_fast::to_chars(v, buf)); }
 size_t d_fpfmt_compact(double v, char* buf)    { return size_t(fpfmt_compact::to_chars(v, buf)); }
-size_t d_fpfmt_fused(double v, char* buf)      { return size_t(fpfmt_compact::to_chars_fulltab_fused(v, buf)); }
+size_t d_fpfmt_fused(double v, char* buf)      { return size_t(fpfmt_fast::to_chars_fused(v, buf)); }
 
 size_t f_dragonbox_full(float v, char* buf)
 {
