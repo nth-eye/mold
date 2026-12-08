@@ -33,6 +33,29 @@
 #endif
 
 /**
+ * @brief Backend IDs for `MOLD_FLOAT_CONVERSION_BACKEND`.
+ *
+ * Selects the algorithm `mold::to_chars`/`mold::to_floating` use for
+ * `double` formatting and parsing (see `mold/conv/floating.h`). `float`
+ * conversion always uses xjb/Eisel-Lemire regardless of this setting, and
+ * any double input the selected fpfmt backend does not support falls back
+ * to Eisel-Lemire parsing.
+ */
+#define MOLD_FLOAT_CONVERSION_BACKEND_FPFMT_FAST     1
+#define MOLD_FLOAT_CONVERSION_BACKEND_FPFMT_COMPACT  2
+#define MOLD_FLOAT_CONVERSION_BACKEND_XJB_EISEL      3
+
+#ifndef MOLD_FLOAT_CONVERSION_BACKEND
+#define MOLD_FLOAT_CONVERSION_BACKEND MOLD_FLOAT_CONVERSION_BACKEND_XJB_EISEL
+#endif
+
+#if MOLD_FLOAT_CONVERSION_BACKEND != MOLD_FLOAT_CONVERSION_BACKEND_FPFMT_FAST &&    \
+    MOLD_FLOAT_CONVERSION_BACKEND != MOLD_FLOAT_CONVERSION_BACKEND_FPFMT_COMPACT && \
+    MOLD_FLOAT_CONVERSION_BACKEND != MOLD_FLOAT_CONVERSION_BACKEND_XJB_EISEL
+#error "MOLD_FLOAT_CONVERSION_BACKEND must be MOLD_FLOAT_CONVERSION_BACKEND_FPFMT_FAST, MOLD_FLOAT_CONVERSION_BACKEND_FPFMT_COMPACT, or MOLD_FLOAT_CONVERSION_BACKEND_XJB_EISEL"
+#endif
+
+/**
  * @brief True when the C++ identifier should be carried in reflection.
  *
  * Required as the runtime text-key fallback whenever `MOLD_REFLECTION_FIELD_KEYS`

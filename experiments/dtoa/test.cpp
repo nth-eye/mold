@@ -29,8 +29,8 @@
 #include "third_party/schubfach_mini/schubfach.h"
 #include "third_party/xjb/ftoa.h"
 #include "third_party/xjb_constexpr/xjb64_comp.h"
-#include "third_party/fpfmt/fpfmt_fast.h"
-#include "third_party/fpfmt/fpfmt_compact.h"
+#include "mold/conv/fpfmt/fpfmt_fast.h"
+#include "mold/conv/fpfmt/fpfmt_compact.h"
 
 namespace xjb_comp {
 char* xjb64_comp(double v, char* buf);

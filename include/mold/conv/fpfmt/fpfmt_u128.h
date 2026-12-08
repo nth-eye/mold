@@ -10,8 +10,8 @@
 // Force the portable path anywhere with -DFPFMT_NO_INT128 (used to validate
 // the fallback's correctness on the host via the round-trip harness).
 
-#ifndef FPFMT_U128_H
-#define FPFMT_U128_H
+#ifndef MOLD_CONV_FPFMT_U128_H
+#define MOLD_CONV_FPFMT_U128_H
 
 #include <cstdint>
 
@@ -24,7 +24,7 @@ struct u64_pair_t {
 
 #if defined(__SIZEOF_INT128__) && !defined(FPFMT_NO_INT128)
 
-using uint128_t = unsigned __int128;
+using uint128_t = __uint128_t;
 
 constexpr uint128_t u128_mul(uint64_t a, uint64_t b)
 {

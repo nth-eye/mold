@@ -4,8 +4,8 @@
 // research.swtch.com/fp "Omit Needless Multiplications".
 // Entries for p in [-343, 341]. Generator: exact big-int math (Python),
 // cross-validated against CPython dtoa on ~860k differential conversions.
-#ifndef FPFMT_FAST_TABLE_H
-#define FPFMT_FAST_TABLE_H
+#ifndef MOLD_CONV_FPFMT_FAST_TABLE_H
+#define MOLD_CONV_FPFMT_FAST_TABLE_H
 
 #include "fpfmt_u128.h"
 

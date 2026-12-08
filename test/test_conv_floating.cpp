@@ -1,7 +1,10 @@
 #include "test_common.h"
 #include <mold/conv/floating.h>
+#include <bit>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -65,8 +68,8 @@ TEST_CASE("to_chars writes finite double values")
 
 TEST_CASE("to_chars writes finite float values")
 {
-    // We don't fix the exact spelling — that's xjb's territory and may differ
-    // between float/double paths. Verify round-trip equality instead.
+    // Exact spelling is backend policy and may differ between float/double
+    // paths. Verify round-trip equality instead.
     float values[] = { 0.0f, 1.0f, -1.0f, 0.5f, -0.5f, 3.4028235e+38f, 1.1754944e-38f };
     for (float v : values) {
         CHECK(parse_back<float>(format(v)) == v);
@@ -76,7 +79,7 @@ TEST_CASE("to_chars writes finite float values")
 // --------------------------------------------------------------------
 // Round-trip — our API contract: any value formatted by `to_chars`
 // must parse back to the same bit pattern via std::from_chars.
-// We do NOT exhaustively test the algorithm; that's xjb's territory.
+// Backend differential suites cover the algorithms exhaustively.
 // --------------------------------------------------------------------
 
 TEST_CASE("double round-trip via std::from_chars")
@@ -248,7 +251,7 @@ TEST_CASE("to_chars is constexpr")
 }
 
 // --------------------------------------------------------------------
-// to_floating — string → IEEE-754 (Eisel-Lemire backend).
+// to_floating — string → IEEE-754 (selected backend).
 // --------------------------------------------------------------------
 
 TEST_CASE("to_floating parses basic finite doubles")
@@ -344,4 +347,396 @@ TEST_CASE("to_floating consumes prefix only, leaves trailing chars")
     REQUIRE(to_floating(v, sv) == error_t::ok);
     CHECK(v == 12.5);
     CHECK(sv == "xyz");
+}
+
+// --------------------------------------------------------------------
+// Decimal/scientific prefix edge cases — every backend must agree on
+// what counts as a valid prefix, since parsing is a shared contract.
+// --------------------------------------------------------------------
+
+TEST_CASE("to_floating accepts bare-dot, trailing-dot, and dot+exponent decimal forms")
+{
+    double v = 0;
+    std::string_view sv;
+
+    sv = ".5";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 0.5);
+    CHECK(sv.empty());
+
+    sv = "-.5";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == -0.5);
+    CHECK(sv.empty());
+
+    sv = "5.";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 5.0);
+    CHECK(sv.empty());
+
+    sv = "1.e5";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 100000.0);
+    CHECK(sv.empty());
+
+    sv = ".5xyz";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 0.5);
+    CHECK(sv == "xyz");
+}
+
+TEST_CASE("to_floating rejects dot-only/sign-only prefixes, leaving src and out untouched")
+{
+    double v = 42.0;
+    std::string_view sv;
+
+    sv = ".";
+    CHECK(to_floating(v, sv) == error_t::invalid_argument);
+    CHECK(sv == ".");
+    CHECK(v == 42.0);
+
+    sv = "-.";
+    CHECK(to_floating(v, sv) == error_t::invalid_argument);
+    CHECK(sv == "-.");
+    CHECK(v == 42.0);
+
+    sv = "-";
+    CHECK(to_floating(v, sv) == error_t::invalid_argument);
+    CHECK(sv == "-");
+    CHECK(v == 42.0);
+
+    // A leading '+' is not part of the accepted grammar (C++17 20.19.3.7.1).
+    sv = "+0.5";
+    CHECK(to_floating(v, sv) == error_t::invalid_argument);
+    CHECK(sv == "+0.5");
+    CHECK(v == 42.0);
+
+    // A bare exponent marker with no leading mantissa digit is not a number.
+    sv = "e5";
+    CHECK(to_floating(v, sv) == error_t::invalid_argument);
+    CHECK(sv == "e5");
+    CHECK(v == 42.0);
+}
+
+TEST_CASE("to_floating invalid_argument leaves src and out untouched (float and double)")
+{
+    double d = 3.5;
+    std::string_view dsv = "not-a-number";
+    CHECK(to_floating(d, dsv) == error_t::invalid_argument);
+    CHECK(dsv == "not-a-number");
+    CHECK(d == 3.5);
+
+    float f = -2.5f;
+    std::string_view fsv = "???";
+    CHECK(to_floating(f, fsv) == error_t::invalid_argument);
+    CHECK(fsv == "???");
+    CHECK(f == -2.5f);
+}
+
+// --------------------------------------------------------------------
+// Malformed exponent — a digit-less 'e'/'E' marker is not an error; the
+// parser backs off to the fixed-point value it already has and leaves
+// the marker (and anything after it) as an unconsumed suffix.
+// --------------------------------------------------------------------
+
+TEST_CASE("to_floating treats a digit-less exponent marker as an unconsumed suffix, not an error")
+{
+    double v = 0;
+    std::string_view sv;
+
+    sv = "1e";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1.0);
+    CHECK(sv == "e");
+
+    sv = "1E";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1.0);
+    CHECK(sv == "E");
+
+    sv = "1e+";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1.0);
+    CHECK(sv == "e+");
+
+    sv = "1e-";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1.0);
+    CHECK(sv == "e-");
+
+    sv = "1efoo";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1.0);
+    CHECK(sv == "efoo");
+
+    sv = "1e+bar";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1.0);
+    CHECK(sv == "e+bar");
+
+    sv = "2.5e";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 2.5);
+    CHECK(sv == "e");
+
+    // Same contract for float.
+    float f = 0;
+    std::string_view fsv = "3e+what";
+    REQUIRE(to_floating(f, fsv) == error_t::ok);
+    CHECK(f == 3.0f);
+    CHECK(fsv == "e+what");
+}
+
+// --------------------------------------------------------------------
+// Exponents longer than three digits (leading zeros or wide magnitudes)
+// must still parse to the exact same value as a compact spelling.
+// --------------------------------------------------------------------
+
+TEST_CASE("to_floating parses exponents longer than three digits")
+{
+    double v = 0;
+    std::string_view sv;
+
+    sv = "1e0308";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 1e308);
+    CHECK(sv.empty());
+
+    sv = "2e00005";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 200000.0);
+    CHECK(sv.empty());
+
+    sv = "3e-00005";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 3e-5);
+    CHECK(sv.empty());
+
+    sv = "4e+000010tail";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(v == 4e10);
+    CHECK(sv == "tail");
+}
+
+// --------------------------------------------------------------------
+// Overflow / underflow: both collapse to `value_overflow`, and `src`
+// must stay exactly where it was (the wrapper never advances past a
+// magnitude it can't represent).
+// --------------------------------------------------------------------
+
+TEST_CASE("to_floating reports value_overflow on double overflow/underflow without advancing src")
+{
+    double v = 0;
+    std::string_view sv;
+
+    sv = "1e400";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "1e400");
+
+    sv = "-1e400";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "-1e400");
+
+    sv = "1e-400";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "1e-400");
+
+    sv = "-1e-400";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "-1e-400");
+}
+
+TEST_CASE("to_floating rounds the half-denorm_min boundary correctly")
+{
+    double v = 0;
+
+    // 2^-1075 * 10^324 starts 2.470328229206232720882... .
+    // The lower 19-digit decimal rounds to even zero.
+    std::string_view sv = "2.470328229206232720e-324";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "2.470328229206232720e-324");
+
+    // The next representable 19-digit decimal is above the midpoint.
+    sv = "2.470328229206232721e-324";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(sv.empty());
+    CHECK(std::bit_cast<uint64_t>(v) ==
+          std::bit_cast<uint64_t>(std::numeric_limits<double>::denorm_min()));
+
+    sv = "-2.470328229206232721e-324";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(sv.empty());
+    CHECK(std::bit_cast<uint64_t>(v) ==
+          std::bit_cast<uint64_t>(-std::numeric_limits<double>::denorm_min()));
+}
+
+TEST_CASE("to_floating reports value_overflow on float overflow/underflow without advancing src")
+{
+    float v = 0;
+    std::string_view sv;
+
+    sv = "1e40";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "1e40");
+
+    sv = "-1e40";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "-1e40");
+
+    sv = "1e-50";
+    CHECK(to_floating(v, sv) == error_t::value_overflow);
+    CHECK(sv == "1e-50");
+}
+
+// --------------------------------------------------------------------
+// Correctly-rounded parsing of inputs with more than nineteen
+// significant digits. Each literal below is the exact (finite) binary64
+// decimal expansion of a nearby double, or the exact midpoint between two
+// adjacent doubles — a correctly-rounded parser has only one right answer.
+// --------------------------------------------------------------------
+
+TEST_CASE("to_floating correctly rounds decimal input with more than nineteen significant digits")
+{
+    double v = 0;
+
+    // Exact binary64 expansion of 0.1 (55 significant decimal digits).
+    std::string_view sv = "0.1000000000000000055511151231257827021181583404541015625";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(sv.empty());
+    CHECK(std::bit_cast<uint64_t>(v) == std::bit_cast<uint64_t>(0.1));
+
+    // Exact midpoint between 1.0 and its successor: round-half-to-even
+    // picks 1.0, whose mantissa is even.
+    sv = "1.00000000000000011102230246251565404236316680908203125";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::bit_cast<uint64_t>(v) == std::bit_cast<uint64_t>(1.0));
+
+    // Exact midpoint one step further up: round-half-to-even now picks the
+    // successor, whose mantissa is the even one this time.
+    sv = "1.00000000000000033306690738754696212708950042724609375";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::bit_cast<uint64_t>(v) == std::bit_cast<uint64_t>(1.0000000000000004));
+
+    // Trailing junk past a >19-digit mantissa must still leave a clean
+    // unconsumed suffix.
+    sv = "0.1000000000000000055511151231257827021181583404541015625xyz";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(sv == "xyz");
+    CHECK(std::bit_cast<uint64_t>(v) == std::bit_cast<uint64_t>(0.1));
+}
+
+// --------------------------------------------------------------------
+// float max/min/subnormal and double subnormal round trips through our
+// own to_chars/to_floating pair (not std::from_chars).
+// --------------------------------------------------------------------
+
+TEST_CASE("float max/min/subnormal values round-trip through to_chars and to_floating")
+{
+    char buf[64];
+    float values[] = {
+        std::numeric_limits<float>::max(),
+        -std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::min(),          // smallest positive normal
+        -std::numeric_limits<float>::min(),
+        std::numeric_limits<float>::denorm_min(),    // smallest positive subnormal
+        -std::numeric_limits<float>::denorm_min(),
+    };
+    for (float in : values) {
+        char* end = to_chars_unsafe(buf, in);
+        std::string_view sv{buf, size_t(end - buf)};
+        float out = 0;
+        REQUIRE(to_floating(out, sv) == error_t::ok);
+        CHECK(sv.empty());
+        CHECK(std::bit_cast<uint32_t>(out) == std::bit_cast<uint32_t>(in));
+    }
+}
+
+TEST_CASE("double subnormal values round-trip through to_chars and to_floating")
+{
+    char buf[64];
+    double values[] = {
+        std::numeric_limits<double>::denorm_min(),                  // smallest positive subnormal
+        -std::numeric_limits<double>::denorm_min(),
+        std::numeric_limits<double>::denorm_min() * 1000.0,         // mid-range subnormal
+        std::nextafter(std::numeric_limits<double>::min(), 0.0),    // largest subnormal
+        -std::nextafter(std::numeric_limits<double>::min(), 0.0),
+    };
+    for (double in : values) {
+        char* end = to_chars_unsafe(buf, in);
+        std::string_view sv{buf, size_t(end - buf)};
+        double out = 0;
+        REQUIRE(to_floating(out, sv) == error_t::ok);
+        CHECK(sv.empty());
+        CHECK(std::bit_cast<uint64_t>(out) == std::bit_cast<uint64_t>(in));
+    }
+}
+
+// --------------------------------------------------------------------
+// Special-value parsing: case-insensitive inf/infinity/nan spellings,
+// each consuming only the prefix that actually matched.
+// --------------------------------------------------------------------
+
+TEST_CASE("to_floating parses inf/nan spellings case-insensitively, consuming only the matched prefix")
+{
+    double v = 0;
+    std::string_view sv;
+
+    sv = "INF";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isinf(v));
+    CHECK(!std::signbit(v));
+    CHECK(sv.empty());
+
+    sv = "-INFINITY";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isinf(v));
+    CHECK(std::signbit(v));
+    CHECK(sv.empty());
+
+    sv = "infxyz";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isinf(v));
+    CHECK(sv == "xyz");
+
+    sv = "infinityz";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isinf(v));
+    CHECK(sv == "z");
+
+    // "infinit" matches the 3-letter "inf" prefix but not the full
+    // "infinity" spelling, so only "inf" is consumed.
+    sv = "infinit";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isinf(v));
+    CHECK(sv == "init");
+
+    sv = "NAN";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isnan(v));
+    CHECK(sv.empty());
+
+    sv = "-nan";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isnan(v));
+    CHECK(std::signbit(v));
+    CHECK(sv.empty());
+
+    sv = "nan(123)";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isnan(v));
+    CHECK(sv.empty());
+
+    // Unterminated n-char-seq: the '(' and everything after it is left
+    // unconsumed rather than accepted or rejected outright.
+    sv = "nan(";
+    REQUIRE(to_floating(v, sv) == error_t::ok);
+    CHECK(std::isnan(v));
+    CHECK(sv == "(");
+
+    // Same contract for float.
+    float f = 0;
+    std::string_view fsv = "Infinity";
+    REQUIRE(to_floating(f, fsv) == error_t::ok);
+    CHECK(std::isinf(f));
+    CHECK(fsv.empty());
 }

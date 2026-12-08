@@ -35,6 +35,7 @@ set(DTOA_SOURCES
 set(DTOA_INCLUDES
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dragonbox
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
 )
 # Disable xjb's SIMD path so the comparison is algorithm-pure. The same
 # define neutralises both ftoa.cpp and ftoa_comp.cpp.
@@ -52,10 +53,7 @@ target_compile_definitions(dtoa_test PRIVATE ${DTOA_DEFS})
 # fpfmt. Needs the mold include tree for the vendored fast_float, and xjb's
 # ftoa.cpp to stringify the dataset in shortest JSON form.
 add_executable(parse_bench parse_bench.cpp third_party/xjb/ftoa.cpp)
-target_include_directories(parse_bench PRIVATE
-    ${DTOA_INCLUDES}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
-)
+target_include_directories(parse_bench PRIVATE ${DTOA_INCLUDES})
 target_compile_definitions(parse_bench PRIVATE ${DTOA_DEFS})
 
 # Constexpr probe: builds an executable whose static initialisers force

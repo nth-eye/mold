@@ -2,8 +2,8 @@
 // Source attribution, algorithm notes, and common implementation live in
 // fpfmt_shared.h.
 
-#ifndef FPFMT_FAST_H
-#define FPFMT_FAST_H
+#ifndef MOLD_CONV_FPFMT_FAST_H
+#define MOLD_CONV_FPFMT_FAST_H
 
 #include "fpfmt_shared.h"
 #include "fpfmt_fast_table.h"
@@ -84,24 +84,44 @@ constexpr fpfmt::decimal_t shortest_fused(double f)
     return shortest_fused_impl<prescale>(f);
 }
 
+constexpr fpfmt::decimal_t shortest(float f)
+{
+    return fpfmt::shortest_impl<prescale>(f);
+}
+
 constexpr fpfmt::decimal_t shortest(double f)
 {
     return fpfmt::shortest_impl<prescale>(f);
 }
 
+constexpr float parse32(uint64_t d, int p)
+{
+    return fpfmt::parse_impl<prescale, float>(d, p);
+}
+
 constexpr double parse(uint64_t d, int p)
 {
-    return fpfmt::parse_impl<prescale>(d, p);
+    return fpfmt::parse_impl<prescale, double>(d, p);
+}
+
+constexpr int to_chars(float v, char* buf)
+{
+    return fpfmt::to_chars_impl<float, shortest>(v, buf);
 }
 
 constexpr int to_chars(double v, char* buf)
 {
-    return fpfmt::to_chars_impl<shortest>(v, buf);
+    return fpfmt::to_chars_impl<double, shortest>(v, buf);
 }
 
 constexpr int to_chars_fused(double v, char* buf)
 {
-    return fpfmt::to_chars_impl<shortest_fused>(v, buf);
+    return fpfmt::to_chars_impl<double, shortest_fused>(v, buf);
+}
+
+constexpr bool parse_text(const char* s, size_t len, float& out)
+{
+    return fpfmt::parse_text_impl<prescale>(s, len, out);
 }
 
 constexpr bool parse_text(const char* s, size_t len, double& out)

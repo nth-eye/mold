@@ -19,8 +19,8 @@
 // Unrounded algebra, parsing, and digit formatting are shared through
 // fpfmt_shared.h. Same author attribution and scope notes apply.
 
-#ifndef FPFMT_COMPACT_H
-#define FPFMT_COMPACT_H
+#ifndef MOLD_CONV_FPFMT_COMPACT_H
+#define MOLD_CONV_FPFMT_COMPACT_H
 
 #include "fpfmt_shared.h"
 #include "fpfmt_compact_table.h"
@@ -111,26 +111,41 @@ constexpr scaler_t prescale(int e, int p, int lp)
 }
 
 
-// Compact table + shared unfused core (the headline variant).
+// Compact table + shared unfused core.
+constexpr decimal_t shortest(float f) { return fpfmt::shortest_impl<prescale>(f); }
 constexpr decimal_t shortest(double f) { return fpfmt::shortest_impl<prescale>(f); }
-
 
 // ---------------------------------------------------------------------------
 // parse: identical algorithm, compact prescale.
 // ---------------------------------------------------------------------------
 
+constexpr float parse32(uint64_t d, int p)
+{
+    return fpfmt::parse_impl<prescale, float>(d, p);
+}
+
 constexpr double parse(uint64_t d, int p)
 {
-    return fpfmt::parse_impl<prescale>(d, p);
+    return fpfmt::parse_impl<prescale, double>(d, p);
 }
 
 // ---------------------------------------------------------------------------
-// Caller-facing wrappers (mirror fpfmt_fast.h, dispatch to compact internals).
+// Caller-facing wrappers.
 // ---------------------------------------------------------------------------
+
+constexpr int to_chars(float v, char* buf)
+{
+    return fpfmt::to_chars_impl<float, shortest>(v, buf);
+}
 
 constexpr int to_chars(double v, char* buf)
 {
-    return fpfmt::to_chars_impl<shortest>(v, buf);
+    return fpfmt::to_chars_impl<double, shortest>(v, buf);
+}
+
+constexpr bool parse_text(const char* s, size_t len, float& out)
+{
+    return fpfmt::parse_text_impl<prescale>(s, len, out);
 }
 
 constexpr bool parse_text(const char* s, size_t len, double& out)

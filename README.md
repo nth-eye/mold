@@ -18,6 +18,34 @@ A header-only C++ library that uses compile-time reflection to serialize and des
 Compilers with C++26 structured binding packs (P1061R10) lift the 32-member-per-struct limit
 in `to_tuple.h`.
 
+## Floating-point conversion backend
+
+The standalone `<mold/conv/floating.h>` API has a compile-time binary64
+backend selection. Configure one implementation for the `mold` interface
+target:
+
+```sh
+cmake -S . -B build -DMOLD_FLOAT_CONVERSION_BACKEND=fpfmt-compact
+```
+
+| Value | Binary64 formatting | Binary64 parsing | Power-table policy |
+|-------|---------------------|------------------|--------------------|
+| `xjb+eisel` (default) | xjb | Eisel-Lemire | xjb compressed table |
+| `fpfmt-fast` | fpfmt | fpfmt fast path, Eisel-Lemire fallback | full 10,960-byte fpfmt table |
+| `fpfmt-compact` | fpfmt | fpfmt fast path, Eisel-Lemire fallback | 1,112-byte reconstructed fpfmt table |
+
+fpfmt currently implements binary64 only. All three configurations therefore
+use xjb for binary32 formatting and Eisel-Lemire for binary32 parsing. The
+Eisel-Lemire binary64 fallback also preserves prefix parsing, special values,
+arbitrary-length inputs, and range-error behavior outside fpfmt's at-most
+19-significant-digit, three-digit-exponent fast path.
+
+The CMake choice is propagated through `mold`'s interface compile definitions,
+so one target configuration must be used consistently by its consumers.
+Header-only users outside CMake may define `MOLD_FLOAT_CONVERSION_BACKEND` to
+one of the named IDs in `<mold/config.h>` before including
+`<mold/conv/floating.h>`.
+
 ## Binary size
 
 Measured with GCC 15.2.0, `-Os -DNDEBUG -fdata-sections -ffunction-sections -Wl,--gc-sections`,
@@ -514,6 +542,7 @@ The library is organized into several modules under `include/mold/`:
 
 | Directory | Purpose |
 |-----------|---------|
+| `conv/` | Allocation-free integer and IEEE-754 text conversion; selectable xjb/Eisel-Lemire or fpfmt binary64 backends (`floating.h`, `fpfmt/`) |
 | `json/` | JSON parsing (`json_parse.h`), serialization (`json_write.h`), type specs (`json_spec.h`), sink (`json_sink.h`), utilities (`json_util.h`), debug output (`json_debug.h`) |
 | `cbor/` | CBOR parsing (`cbor_parse.h`), serialization and writer (`cbor_write.h`), type specs (`cbor_spec.h`), sink (`cbor_sink.h`), utilities (`cbor_util.h`), debug/pretty-print (`cbor_debug.h`) |
 | `msgpack/` | MessagePack parsing (`msgpack_parse.h`), serialization and writer (`msgpack_write.h`), type specs (`msgpack_spec.h`), sink (`msgpack_sink.h`), utilities (`msgpack_util.h`), debug/pretty-print (`msgpack_debug.h`) |

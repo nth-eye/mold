@@ -10,8 +10,8 @@
 // Entries outside these sets are reconstructed at runtime as
 // ceil(base * lj(5^k) / 2^t): one-sided error < 2.52 ulp, admissible per
 // entry by exact continued-fraction worst-case margin analysis.
-#ifndef FPFMT_COMPACT_TABLE_H
-#define FPFMT_COMPACT_TABLE_H
+#ifndef MOLD_CONV_FPFMT_COMPACT_TABLE_H
+#define MOLD_CONV_FPFMT_COMPACT_TABLE_H
 
 #include "fpfmt_u128.h"
 

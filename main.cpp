@@ -121,10 +121,62 @@ static outer_t make_instance()
     return instance;
 }
 
+// Postcard is non-self-describing and schema-driven, so it does not support the
+// constrained/nullable/half-float/field-key types `outer_t` exercises. This
+// struct mirrors the shape of a typical Rust `postcard` message using the
+// supported subset.
+enum class device_state_t : uint8_t {
+    idle,
+    operational,
+    scanning,
+};
+
+struct pc_message_t {
+    // Custom type: 16 raw bytes (no length prefix).
+    mold::uuid_t uuid;
+    // Integers: u8/i8 are raw bytes; wider ints are LEB128 varints (signed zigzagged).
+    uint16_t node_id;
+    int16_t temperature;
+    uint32_t uptime_ms;
+    bool online;
+    // Fieldless enum -> underlying integer (varint(u32)-compatible for small values).
+    device_state_t state;
+    // Option<T>: 1-byte presence tag, then (if present) the value.
+    std::optional<uint16_t> etx;        // present
+    std::optional<int16_t> tx_power;    // absent
+    // Floats: fixed little-endian (4 / 8 bytes).
+    float battery;
+    // Fixed array: elements concatenated, no length prefix.
+    std::array<uint8_t, 4> outputs;
+    // String / dynamic sequence: varint length prefix + bytes.
+    std::string name;
+    std::vector<uint8_t> payload;
+};
+
+static pc_message_t make_pc_message()
+{
+    pc_message_t msg = {};
+    msg.uuid = {{
+        0xf8, 0x1d, 0x4f, 0xae, 0x7d, 0xec, 0x11, 0xd0,
+        0xa7, 0x65, 0x00, 0xa0, 0xc9, 0x1e, 0x6b, 0xf6}};
+    msg.node_id = 7;
+    msg.temperature = -40;
+    msg.uptime_ms = 123456789;
+    msg.online = true;
+    msg.state = device_state_t::operational;
+    msg.etx = 200;
+    msg.tx_power = std::nullopt;
+    msg.battery = 3.7f;
+    msg.outputs = {1, 2, 3, 4};
+    msg.name = "device-01";
+    msg.payload = {0xde, 0xad, 0xbe, 0xef};
+    return msg;
+}
+
 // Encode `instance` into `first_buf`, show the encoded bytes/text, decode it back,
 // re-encode into `second_buf`, and verify byte/text equality.
-template<class Byte, size_t N, class Encode, class Decode, class Show>
-static int run_roundtrip(const char* label, const outer_t& instance,
+template<class T, class Byte, size_t N, class Encode, class Decode, class Show>
+static int run_roundtrip(const char* label, const T& instance,
     Byte (&first_buf)[N],
     Byte (&second_buf)[N],
     Encode encode,
@@ -141,7 +193,7 @@ static int run_roundtrip(const char* label, const outer_t& instance,
     printf("\n%s encode: OK (%zu bytes)\n\n", label, first.size());
     show(first);
 
-    outer_t decoded = {};
+    T decoded = {};
 
     status = decode(decoded, first);
     if (status != mold::error_t::ok) {
@@ -221,6 +273,24 @@ int main()
         return 1;
     }
 #endif
+#if (MOLD_REFLECTION_POSTCARD_ENABLED)
+    printf("\n====== POSTCARD ======\n");
+    if (run_roundtrip("Postcard", make_pc_message(), byte_buf, byte_buf_check,
+        [](const pc_message_t& i, std::span<uint8_t>& s) {
+            return mold::postcard_from(i, s);
+        },
+        [](pc_message_t& o, std::span<uint8_t> s) {
+            std::span<const uint8_t> v{s.data(), s.size()};
+            return mold::postcard_to(o, v);
+        },
+        [](std::span<uint8_t> s) {
+            mold::print_hex(s.data(), s.size());
+        }))
+    {
+        return 1;
+    }
+#endif
+
 #if (MOLD_REFLECTION_DIAGNOSTIC_ENABLED)
     mold::print_reflection<outer_t>();
 #endif

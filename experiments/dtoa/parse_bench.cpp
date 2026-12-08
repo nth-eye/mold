@@ -29,8 +29,8 @@
 #include <vector>
 
 #include "mold/conv/eisel_lemire/fast_float.hpp"
-#include "third_party/fpfmt/fpfmt_fast.h"
-#include "third_party/fpfmt/fpfmt_compact.h"
+#include "mold/conv/fpfmt/fpfmt_fast.h"
+#include "mold/conv/fpfmt/fpfmt_compact.h"
 #include "third_party/xjb/ftoa.h"
 
 namespace {
@@ -250,6 +250,19 @@ int main()
         char* end = xjb_ftoa(v, buf);
         shortest.push_back({std::string(buf, end), v});
     }
+
+    // Explicit underflow-boundary regressions. fpfmt's pack64 helper assumes
+    // an in-range exponent; parse_impl must classify this edge first.
+    shortest.push_back({"1.003e-324", 0.0});
+    shortest.push_back({"2.470328229206232720e-324", 0.0});
+    shortest.push_back({
+        "2.470328229206232721e-324",
+        std::numeric_limits<double>::denorm_min(),
+    });
+    shortest.push_back({
+        "-2.470328229206232721e-324",
+        -std::numeric_limits<double>::denorm_min(),
+    });
 
     // 17-significant-digit fixed-width scientific strings.
     std::vector<input_t> wide;

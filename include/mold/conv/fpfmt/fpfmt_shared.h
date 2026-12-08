@@ -5,20 +5,22 @@
 //   https://research.swtch.com/fp (January 2026), code at rsc.io/fpfmt
 //   (BSD-3-Clause, Copyright Russ Cox / Go Authors).
 //
-// This is a line-for-line transcription of the post's Go functions
-// (unpack64/pack64, uscale with the omit-needless-multiplications
-// optimization, shortest, parse, parse_text, trim_zeros, and fmt) into C++.
-// Power-table policies live in the variant headers; shared conversion machinery lives here.
+// This follows the post's Go functions (unpack64/pack64, uscale with the
+// omit-needless-multiplications optimization, shortest, parse, parse_text,
+// trim_zeros, and fmt). The production port adds explicit range guards and
+// an exact 10^-324 underflow edge; power-table policies live in the variant
+// headers, while shared conversion machinery lives here.
 //
 // Scope matches the post: shortest (shortest round-trip), parse (<= 19
 // digits), and fmt (exponential layout). Zero/inf/nan/sign are handled by the
 // caller-facing wrappers at the bottom.
 
-#ifndef FPFMT_SHARED_H
-#define FPFMT_SHARED_H
+#ifndef MOLD_CONV_FPFMT_SHARED_H
+#define MOLD_CONV_FPFMT_SHARED_H
 
 #include <cstring>
 #include <bit>
+#include <limits>
 #include "fpfmt_u128.h"
 
 namespace fpfmt {
@@ -36,44 +38,99 @@ constexpr uint64_t u_ceil(unrounded u) { return (u + 3) >> 2; }
 // unmin returns the minimum unrounded that rounds to x.
 constexpr unrounded u_min(uint64_t x) { return (x << 2) - 2; }
 
-// ---------------------------------------------------------------------------
-// Bit packing (float64 <-> m * 2^e with m left-justified to 64 bits).
+// Bit packing (binary32/binary64 <-> m * 2^e with m left-justified).
 // ---------------------------------------------------------------------------
 
-constexpr int k_mant_shift = 11;          // 64 - 53
-constexpr int k_min_exp = -(1074 + k_mant_shift);
+template <typename Float>
+struct binary_traits;
 
-inline constexpr int k_pow10_min = -343;
-inline constexpr int k_pow10_max = 341;
+template <>
+struct binary_traits<float> {
+    using bits_t = uint32_t;
+    static constexpr int precision = 24;
+    static constexpr int fraction_bits = 23;
+    static constexpr int exponent_bits = 8;
+    static constexpr int mant_shift = 64 - precision;
+    static constexpr int min_subnormal_power = 149;
+    static constexpr int min_left_exp = -(min_subnormal_power + mant_shift);
+    static constexpr int max_pack_exp = 104;
+    static constexpr int pack_bias = 150;
+    static constexpr int min_decimal_magnitude = -46;
+    static constexpr int max_decimal_magnitude = 38;
+    static constexpr bits_t sign_mask = bits_t(1) << 31;
+    static constexpr bits_t fraction_mask = (bits_t(1) << fraction_bits) - 1;
+    static constexpr bits_t exponent_mask =
+        ((bits_t(1) << exponent_bits) - 1) << fraction_bits;
+};
+
+template <>
+struct binary_traits<double> {
+    using bits_t = uint64_t;
+    static constexpr int precision = 53;
+    static constexpr int fraction_bits = 52;
+    static constexpr int exponent_bits = 11;
+    static constexpr int mant_shift = 64 - precision;
+    static constexpr int min_subnormal_power = 1074;
+    static constexpr int min_left_exp = -(min_subnormal_power + mant_shift);
+    static constexpr int max_pack_exp = 971;
+    static constexpr int pack_bias = 1075;
+    static constexpr int min_decimal_magnitude = -324;
+    static constexpr int max_decimal_magnitude = 308;
+    static constexpr bits_t sign_mask = bits_t(1) << 63;
+    static constexpr bits_t fraction_mask = (bits_t(1) << fraction_bits) - 1;
+    static constexpr bits_t exponent_mask =
+        ((bits_t(1) << exponent_bits) - 1) << fraction_bits;
+};
 
 struct unpacked_t {
     uint64_t m;
     int e;
 };
 
-// unpack64 returns m, e such that f = m * 2^e, with m's high bit set
-// (except subnormal m == 0 handled by caller as zero).
-constexpr unpacked_t unpack64(double f)
+// unpack_fp returns m, e such that f = m * 2^e, with m's high bit set.
+// Zero and non-finite values are handled by the caller.
+template <typename Float>
+constexpr unpacked_t unpack_fp(Float f)
 {
-    uint64_t b = std::bit_cast<uint64_t>(f);
-    uint64_t m = (uint64_t(1) << 63) | ((b & ((uint64_t(1) << 52) - 1)) << k_mant_shift);
-    int e = int((b >> 52) & ((1 << k_mant_shift) - 1));
+    using traits = binary_traits<Float>;
+    using bits_t = typename traits::bits_t;
+    bits_t bits = std::bit_cast<bits_t>(f);
+    uint64_t m =
+        (uint64_t(1) << 63) |
+        (uint64_t(bits & traits::fraction_mask) << traits::mant_shift);
+    int e = int((bits & traits::exponent_mask) >> traits::fraction_bits);
     if (e == 0) {
         m &= ~(uint64_t(1) << 63);
         int s = std::countl_zero(m);
-        return {m << s, k_min_exp - s};
+        return {m << s, traits::min_left_exp - s};
     }
-    return {m, (e - 1) + k_min_exp};
+    return {m, (e - 1) + traits::min_left_exp};
 }
 
-// pack64 takes a 53-bit mantissa m and exponent e, returns m * 2^e.
-constexpr double pack64(uint64_t m, int e)
+// pack_fp takes a precision-bit mantissa m and exponent e and returns m*2^e.
+// The caller guarantees that e is in range for the rounded mantissa.
+template <typename Float>
+constexpr Float pack_fp(uint64_t m, int e)
 {
-    if ((m & (uint64_t(1) << 52)) == 0) {
-        return std::bit_cast<double>(m);    // subnormal (e == -1074 by construction)
+    using traits = binary_traits<Float>;
+    using bits_t = typename traits::bits_t;
+    constexpr uint64_t hidden_bit = uint64_t(1) << (traits::precision - 1);
+    if ((m & hidden_bit) == 0) {
+        return std::bit_cast<Float>(bits_t(m));
     }
-    return std::bit_cast<double>((m & ~(uint64_t(1) << 52)) | (uint64_t(1075 + e) << 52));
+    uint64_t bits =
+        (m & ~hidden_bit) |
+        (uint64_t(traits::pack_bias + e) << traits::fraction_bits);
+    return std::bit_cast<Float>(bits_t(bits));
 }
+
+constexpr unpacked_t unpack32(float f) { return unpack_fp(f); }
+constexpr unpacked_t unpack64(double f) { return unpack_fp(f); }
+constexpr float pack32(uint64_t m, int e) { return pack_fp<float>(m, e); }
+constexpr double pack64(uint64_t m, int e) { return pack_fp<double>(m, e); }
+
+inline constexpr int k_pow10_min = -343;
+inline constexpr int k_pow10_max = 341;
 
 // ---------------------------------------------------------------------------
 // Fixed-point log approximations (exact over required domains).
@@ -160,35 +217,34 @@ constexpr decimal_t trim_zeros(uint64_t x, int p)
 
 // ---------------------------------------------------------------------------
 // shortest: shortest decimal d * 10^p that round-trips to f.
-// Caller guarantees f is finite, positive, non-zero.
+// Caller guarantees f is finite, positive, and non-zero.
 // ---------------------------------------------------------------------------
 
-template <scaler_t (*prescale_fn)(int, int, int)>
-constexpr decimal_t shortest_impl(double f)
+template <scaler_t (*prescale_fn)(int, int, int), typename Float>
+constexpr decimal_t shortest_impl(Float f)
 {
-    constexpr int k_short_min_exp = -1085;
-
-    auto [m, e] = unpack64(f);
+    using traits = binary_traits<Float>;
+    auto [m, e] = unpack_fp(f);
 
     uint64_t min;
     int p;
-    int z = 11;    // extra zero bits at bottom of m; 11 for 53-bit m
-    if (m == (uint64_t(1) << 63) && e > k_short_min_exp) {
+    int z = traits::mant_shift;
+    if (m == (uint64_t(1) << 63) && e > traits::min_left_exp) {
         p = -skewed(e + z);
-        min = m - (uint64_t(1) << (z - 2));    // min = m - 1/4 * 2^(e+z)
+        min = m - (uint64_t(1) << (z - 2));
     } else {
-        if (e < k_short_min_exp) {
-            z = 11 + (k_short_min_exp - e);
+        if (e < traits::min_left_exp) {
+            z += traits::min_left_exp - e;
         }
         p = -log10_pow2(e + z);
-        min = m - (uint64_t(1) << (z - 1));    // min = m - 1/2 * 2^(e+z)
+        min = m - (uint64_t(1) << (z - 1));
     }
-    uint64_t max = m + (uint64_t(1) << (z - 1));    // max = m + 1/2 * 2^(e+z)
+    uint64_t max = m + (uint64_t(1) << (z - 1));
     unrounded odd = (m >> z) & 1;
 
     const scaler_t pre = prescale_fn(e, p, log2_pow10(p));
-    uint64_t dmin = u_ceil(uscale(min, pre) + odd);     // nudge(+odd).ceil()
-    uint64_t dmax = u_floor(uscale(max, pre) - odd);    // nudge(-odd).floor()
+    uint64_t dmin = u_ceil(uscale(min, pre) + odd);
+    uint64_t dmax = u_floor(uscale(max, pre) - odd);
 
     if (uint64_t d = dmax / 10; d * 10 >= dmin) {
         return trim_zeros(d, -(p - 1));
@@ -201,32 +257,71 @@ constexpr decimal_t shortest_impl(double f)
 }
 
 
-// ---------------------------------------------------------------------------
-// parse: round d * 10^p to nearest float64. d <= 19 digits,
-// p in [k_pow10_min, k_pow10_max] (caller clamps under/overflow outside).
+// parse: round d * 10^p to the nearest binary32 or binary64 value.
+// d has at most 19 digits. Decimal underflow edges are classified before
+// entering the scaling table because their required shift is at least 64.
 // ---------------------------------------------------------------------------
 
-template <scaler_t (*prescale_fn)(int, int, int)>
-constexpr double parse_impl(uint64_t d, int p)
+template <scaler_t (*prescale_fn)(int, int, int), typename Float>
+constexpr Float parse_impl(uint64_t d, int p)
 {
-    int b = 64 - std::countl_zero(d);
-    int lp = log2_pow10(p);
-    int e = 53 - b - lp;
-    if (e > 1074) e = 1074;
-    unrounded u = uscale(d << (64 - b), prescale_fn(e - (64 - b), p, lp));
-
-    // Branch-free handling of one extra bit.
-    int s = u >= u_min(uint64_t(1) << 53);
-    u = (u >> s) | (u & 1);
-    e = e - s;
-
-    // Overflow: m < 2^53, so value < 2^1024 iff -e <= 971;
-    // DBL_MAX = (2^53 - 1) * 2^971, so -e > 971 means infinity.
-    if (e < -971) {
-        return __builtin_huge_val();
+    using traits = binary_traits<Float>;
+    using bits_t = typename traits::bits_t;
+    if (d == 0) {
+        return Float(0);
     }
 
-    return pack64(u_round(u), -e);
+    int decimal_digits = 1;
+    for (uint64_t n = d; n >= 10; n /= 10) {
+        ++decimal_digits;
+    }
+    const int magnitude_power = p + decimal_digits - 1;
+    if (magnitude_power < traits::min_decimal_magnitude) {
+        return Float(0);
+    }
+    if (magnitude_power == traits::min_decimal_magnitude) {
+        uint64_t normalized = d;
+        for (int i = decimal_digits; i < 19; ++i) {
+            normalized *= 10;
+        }
+
+        uint64_t mantissa;
+        if constexpr (sizeof(Float) == 4) {
+            // 2^-150 * 10^64 = 7006492321624085354.618...
+            constexpr uint64_t k_first_midpoint = 7006492321624085354;
+            mantissa = uint64_t(normalized > k_first_midpoint);
+        } else {
+            // The 0↔1 and 1↔2 binary64 subnormal midpoints, scaled to a
+            // 19-digit integer. Neither is itself a finite decimal.
+            constexpr uint64_t k_first_midpoint = 2470328229206232720;
+            constexpr uint64_t k_second_midpoint = 7410984687618698162;
+            mantissa =
+                uint64_t(normalized > k_first_midpoint) +
+                uint64_t(normalized > k_second_midpoint);
+        }
+        return std::bit_cast<Float>(bits_t(mantissa));
+    }
+    if (magnitude_power > traits::max_decimal_magnitude) {
+        return std::numeric_limits<Float>::infinity();
+    }
+
+    int b = 64 - std::countl_zero(d);
+    int lp = log2_pow10(p);
+    int e = traits::precision - b - lp;
+    if (e > traits::min_subnormal_power) {
+        e = traits::min_subnormal_power;
+    }
+    unrounded u = uscale(d << (64 - b), prescale_fn(e - (64 - b), p, lp));
+
+    // Branch-free handling of one extra mantissa bit.
+    int s = u >= u_min(uint64_t(1) << traits::precision);
+    u = (u >> s) | (u & 1);
+    e -= s;
+
+    if (e < -traits::max_pack_exp) {
+        return std::numeric_limits<Float>::infinity();
+    }
+    return pack_fp<Float>(u_round(u), -e);
 }
 
 // ---------------------------------------------------------------------------
@@ -344,24 +439,26 @@ constexpr int fmt(char* s, uint64_t d, int p, int nd)
 // Caller-facing wrappers.
 // ---------------------------------------------------------------------------
 
-// to_chars: shortest round-trip form of any finite double (plus inf/nan
-// spellings), exponential layout. Returns bytes written.
-template <decimal_t (*shortest_fn)(double)>
-constexpr int to_chars_impl(double v, char* buf)
+// to_chars: shortest round-trip form of any finite binary32/binary64 value
+// plus inf/nan spellings, in exponential layout. Returns bytes written.
+template <typename Float, decimal_t (*shortest_fn)(Float)>
+constexpr int to_chars_impl(Float v, char* buf)
 {
+    using traits = binary_traits<Float>;
+    using bits_t = typename traits::bits_t;
     char* s = buf;
-    uint64_t bits = std::bit_cast<uint64_t>(v);
-    if (bits >> 63) {
+    bits_t bits = std::bit_cast<bits_t>(v);
+    if (bits & traits::sign_mask) {
         *s++ = '-';
-        bits &= ~(uint64_t(1) << 63);
-        v = std::bit_cast<double>(bits);
+        bits &= ~traits::sign_mask;
+        v = std::bit_cast<Float>(bits);
     }
     if (bits == 0) {
         *s++ = '0';
         return int(s - buf);
     }
-    if ((bits >> 52) == 0x7ff) {    // inf or nan
-        const char* t = (bits << 12) ? "nan" : "inf";
+    if ((bits & traits::exponent_mask) == traits::exponent_mask) {
+        const char* t = (bits & traits::fraction_mask) ? "nan" : "inf";
         s[0] = t[0];
         s[1] = t[1];
         s[2] = t[2];
@@ -371,22 +468,21 @@ constexpr int to_chars_impl(double v, char* buf)
     return int(s - buf) + fmt(s, d, p, digits(d));
 }
 
-// parse_text: parse a decimal string (no sign) per the post's grammar
-// [0-9]*(\.[0-9]*)?([Ee][+-]?[0-9]{1,3})?, <= 19 total digits.
+// parse_text: parse an unsigned decimal string per the post's grammar
+// [0-9]*(\.[0-9]*)?([Ee][+-]?[0-9]{1,3})?, <= 19 significant digits.
 // Returns false on malformed/out-of-scope input.
-template <scaler_t (*prescale_fn)(int, int, int)>
-constexpr bool parse_text_impl(const char* s, size_t len, double& out)
+template <scaler_t (*prescale_fn)(int, int, int), typename Float>
+constexpr bool parse_text_impl(const char* s, size_t len, Float& out)
 {
     constexpr int k_max_digits = 19;
     auto is_digit = [](char c) { return uint8_t(c - '0') <= 9; };
 
     uint64_t d = 0;
     int frac = 0;
-    int sig = 0;         // significant digits consumed (post-leading-zeros)
-    bool seen = false;   // any digit seen at all (incl. leading zeros)
+    int sig = 0;
+    bool seen = false;
     size_t i = 0;
 
-    // Integer part: skip leading zeros, then accumulate.
     while (i < len && s[i] == '0') {
         i++;
         seen = true;
@@ -395,11 +491,10 @@ constexpr bool parse_text_impl(const char* s, size_t len, double& out)
         d = d * 10 + uint64_t(s[i] - '0');
     }
     if (sig > k_max_digits) {
-        return false;    // too many digits
+        return false;
     }
     if (i < len && s[i] == '.') {
         i++;
-        // Fractional leading zeros are scale, not significance, while d == 0.
         if (d == 0) {
             while (i < len && s[i] == '0') {
                 i++;
@@ -412,11 +507,11 @@ constexpr bool parse_text_impl(const char* s, size_t len, double& out)
             seen = true;
         }
         if (sig > k_max_digits) {
-            return false;    // too many digits
+            return false;
         }
     }
     if (!seen && sig == 0) {
-        return false;    // no digits
+        return false;
     }
 
     int p = 0;
@@ -432,7 +527,7 @@ constexpr bool parse_text_impl(const char* s, size_t len, double& out)
             }
         }
         if (i >= len || len - i > 3) {
-            return false;    // missing or too large exponent
+            return false;
         }
         for (; i < len && is_digit(s[i]); i++) {
             p = p * 10 + (s[i] - '0');
@@ -440,22 +535,9 @@ constexpr bool parse_text_impl(const char* s, size_t len, double& out)
         p *= sign;
     }
     if (i != len) {
-        return false;    // junk on end
+        return false;
     }
-    p -= frac;
-    if (d == 0) {
-        out = 0.0;
-        return true;
-    }
-    if (p < k_pow10_min) {
-        out = 0.0;    // underflows to zero even after 19-digit slop
-        return true;
-    }
-    if (p > 309) {
-        out = __builtin_huge_val();    // d >= 1, so value >= 10^310 > DBL_MAX
-        return true;
-    }
-    out = parse_impl<prescale_fn>(d, p);
+    out = parse_impl<prescale_fn, Float>(d, p - frac);
     return true;
 }
 
